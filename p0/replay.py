@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from . import device, explore
 from .publication import ASSETS, publication_lock, read_active
-from .explore_entry import published_expected
+from .explore_entry import matches_publication
 from . import verify_entry
 
 
@@ -48,7 +48,7 @@ def inspect_trace(root, exploration_path):
         explore.validate(plan)
         verdict = verify_entry.run(dict(root=str(root), kind="exploration", attempt=path.parent.name,
                                         step=number, review_id=review["id"], version=review["version"]))
-        if (verdict["status"] != "passed" or plan["expected"] != published_expected(release, release["source"]["steps"][number - 1])
+        if (verdict["status"] != "passed" or not matches_publication(release, release["source"]["steps"][number - 1], plan)
                 or result.get("action_state") not in ("sent", "observed")):
             raise ValueError(f"第 {number} 步原件、动作或发布预期未核实")
         if (step["index"] != number or step["reviewed"] != reviewed

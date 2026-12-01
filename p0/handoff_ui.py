@@ -13,7 +13,7 @@ from .public import invoke
 from .review import ReviewStore
 
 LABEL = {"computer": "电脑操控", "finger": "手机手点", "action": "业务动作", "input": "实际输入",
-         "business_data": "引用或选中数据", "expected": "预期"}
+         "business_data": "引用或选中数据", "expected": "预期", "signal": "读值绑定"}
 
 
 def mount(parent, root):
@@ -123,6 +123,8 @@ def mount(parent, root):
                     lines.append(LABEL[mode] + "：无对应步骤")
                     continue
                 lines.append(f"{LABEL[mode]}　{step['action']}　输入：{step['input']}　预期：{step['expected']}")
+                if "signal" in step:
+                    lines.append("读值绑定：" + json.dumps(step["signal"], ensure_ascii=False))
                 if "input_after" in step:
                     lines.append(f"输入后完整值：{step['input_after']}")
                 if "business_data" in step:

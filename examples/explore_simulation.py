@@ -87,6 +87,7 @@ def drive(request, fault=None):
         return reply["result"]
 
     state = call(request)
+    input_text = ""
     tapped = False
     calls = []
     reads = 0
@@ -99,7 +100,21 @@ def drive(request, fault=None):
             receipt = dict(isError=True, content=[dict(type="text", text="模拟权限不足")])
         else:
             current_fault = "mismatch" if fault == "delayed" and reads == 0 else fault
-            value = result_for(tool, outgoing["arguments"], tapped, current_fault)
+            args = outgoing["arguments"]
+            if state["step"] == 1 and request["plans"][0]["action"] == "input" and tool != "appium_mobile_device_info":
+                if tool == "appium_set_value" and args["elementUUID"] == "input":
+                    input_text = args["text"]
+                    value = "ok"
+                elif tool == "appium_get_page_source":
+                    value = xml("input", input_text)
+                elif tool == "appium_find_elements" and args["selector"] == "input":
+                    value = [{"element-6066-11e4-a52e-4f735466cecf": "input"}]
+                elif tool == "appium_get_element_attribute" and args["elementUUID"] == "input" and args["attribute"] == "text":
+                    value = input_text
+                else:
+                    raise ValueError("模拟输入框不支持该操作")
+            else:
+                value = result_for(tool, args, tapped, current_fault)
             receipt = dict(content=[dict(type="text", text=value if isinstance(value, str) else json.dumps(value))])
             reads += (tool == "appium_get_element_attribute")
         tapped = tapped or (tool == "appium_gesture" and not receipt.get("isError"))

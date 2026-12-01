@@ -38,6 +38,27 @@ class PublicAuthoringTests(unittest.TestCase):
             self.request("confirm_full", id=ref["id"], version=2, **self.identity)
         self.assertEqual(self.request("open", **ref), final)
 
+    def test_attributed_binding_is_visible_in_both_reviews_and_revisions(self):
+        step = self.case["业务步骤"][1]
+        signal = dict(attribute="text", data_ref="公开编号", source="录入后核对记录 Q1")
+        step["读值绑定"] = signal
+        draft = self.request("create", case=self.case)
+        ref = dict(id=draft["id"], version=1)
+        full = self.request("confirm_rules", **ref, **self.identity)
+        for view in (draft, full):
+            for part in ("text 精确等于", "公开编号", "QW2026", "录入后核对记录 Q1"):
+                self.assertIn(part, view["review_text"])
+        self.request("confirm_full", **ref, **self.identity)
+        signal.update(attribute="content-desc", source="辅助说明核对记录 Q2")
+        revised = self.request("revise", case=self.case, **ref)
+        self.assertEqual((revised["state"], revised["confirmations"]), ("draft", []))
+        with self.assertRaises(ValueError):
+            self.request("confirm_full", id=draft["id"], version=2, **self.identity)
+        for invalid in (dict(signal, value="x"), dict(signal, attribute="unknown"),
+                        dict(signal, data_ref="未知"), dict(signal, source="")):
+            step["读值绑定"] = invalid
+            self.assertTrue(self.request("create", case=self.case)["questions"])
+
     def test_conflicting_source_expectations_require_clarification_before_confirming(self):
         step = self.case["业务步骤"][1]
         step["预期依据"] = [

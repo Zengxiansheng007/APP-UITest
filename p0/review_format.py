@@ -2,7 +2,7 @@
 FIELDS = dict(title="用例标题", role="角色", preconditions="前置条件", data="测试数据",
               source="材料来源", steps="业务步骤")
 STEP_FIELDS = dict(action="业务操作", expected="预期结果", source="步骤来源", data_refs="引用数据",
-                   expected_sources="预期依据")
+                   expected_sources="预期依据", signal="读值绑定")
 STATES = dict(draft="待确认规则", rules_confirmed="待评审全文", final="已定稿")
 TEMPLATE = dict(title="", role="", preconditions="", data={}, source="手写材料",
                 steps=[dict(action="", expected="", source="手写材料第 1 步", data_refs=[])])
@@ -77,4 +77,9 @@ def render_review(case, full):
             lines.extend(("", f"步骤 {index}　{step['action']}", f"成功条件　{step['expected']}"))
             for ref in step["data_refs"]:
                 lines.append(f"引用数据　{ref} = {case['data'][ref]}")
+        if "signal" in step:
+            signal = step["signal"]
+            expected = (f"数据「{signal['data_ref']}」 = {case['data'][signal['data_ref']]}"
+                        if "data_ref" in signal else repr(signal["value"]))
+            lines.append(f"读值绑定　{signal['attribute']} 精确等于 {expected}　依据　{signal['source']}")
     return "\n".join(lines)
