@@ -57,4 +57,3 @@ class ReviewTests(unittest.TestCase):
         self.store.finalize(key, 2)
         self.assertEqual(self.store.get_final(key, 1)["case"], handwritten())
         self.assertEqual(self.store.get_final(key, 2)["case"], case)
-

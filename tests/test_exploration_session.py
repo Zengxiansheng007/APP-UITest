@@ -30,8 +30,18 @@ class ExplorationSessionTest(unittest.TestCase):
             session.select(key, 1, formal=True)
             with patch("p0.exploration.observe", return_value=dict(pilot, texts=["Chat"])):
                 session.prepare(True)
-            session.device = CapturedDevice(["initial", "QW2026"])
-            result = session.step(draft_plan())
+            session.device = CapturedDevice(["wrong target", "initial", "other", "inspect", "QW2026"])
+            unsent = session.step(dict(draft_plan(), target={"resource-id": "absent"}))
+            self.assertEqual("not-sent", unsent["action_state"])
+            with self.assertRaisesRegex(ValueError, "已执行"):
+                session.resume()
+            self.assertEqual([], session.device.taps)
+            pending = session.step(dict(draft_plan(), on_timeout="pending"))
+            self.assertEqual("pending", pending["status"])
+            self.assertIn("inspect", session.page())
+            result = session.resume()
+            self.assertEqual([(60, 60)], session.device.taps)
+            self.assertEqual([unsent, pending], [a["result"] for a in session.report["steps"][0]["attempts"]])
             self.assertEqual("passed", result["status"])
             saved = json.loads(session.report_path.read_text(encoding="utf-8"))
             self.assertEqual(case, saved["review"]["case"])
@@ -40,4 +50,3 @@ class ExplorationSessionTest(unittest.TestCase):
             self.assertEqual("QW2026", saved["steps"][0]["result"]["actual"])
             with self.assertRaises(ValueError):
                 session.step(draft_plan())
-

@@ -61,4 +61,3 @@ class ComputerTests(unittest.TestCase):
         for step in result["steps"]:
             self.assertIn("补录", step["gap"])
         self.assertEqual(result["steps"][1]["action"], "打开详情")
-

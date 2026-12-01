@@ -100,7 +100,7 @@ def mount(parent, root):
 
     for box, title, fn in [(top,"刷新", refresh), (top,"选定并交接", select),
                            (toolbar,"核对并开始", prepare), (toolbar,"观察控件", lambda: display(session.page())),
-                           (toolbar,"执行当前步骤", execute), (toolbar,"打开报告或现场", report)]:
+                           (toolbar,"执行当前步骤", execute), (toolbar,"仅复查当步断言", lambda: display(session.resume())), (toolbar,"打开报告或现场", report)]:
         button(box, title, fn)
     refresh()
     endpoint = tk.StringVar(master=parent, value=os.getenv("P0_MODEL_ENDPOINT", ""))
@@ -130,4 +130,3 @@ def mount(parent, root):
 
     button(provider, "发送本步原文并查看建议", propose, side="bottom")
     return top
-

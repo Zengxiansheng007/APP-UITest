@@ -121,4 +121,3 @@ class ReviewStore:
             return [dict(id=row["id"], version=row["version"], state=row["state"],
                          title=json.loads(row["payload"]).get("title", ""))
                     for row in db.execute("SELECT * FROM reviews ORDER BY rowid DESC")]
-

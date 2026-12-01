@@ -73,29 +73,50 @@ class Exploration:
         save_json(self.report_path, self.report)
         return context
 
-    def active(self):
-        if not self.report_path or self.report["status"] != "running":
+    def active(self, *, pending=False):
+        if not self.report_path or self.report["status"] not in (("running", "pending") if pending else ("running",)):
             raise ValueError("请先从约定起点准备一次新探索")
         if any(value != self.report[key] for key, value in self.context().items()):
             raise ValueError("试点或定稿已变更，请回准备环节")
 
     def page(self):
-        self.active()
+        self.active(pending=True)
         return self.device.snapshot().decode("utf-8")
 
     def step(self, plan):
-        self.active()
-        index = len(self.report["steps"])
+        self.active(pending=True)
+        retry = self.report["status"] == "pending"
+        if retry and self.report["steps"][-1]["result"].get("action_state") != "not-sent":
+            raise ValueError("动作可能已发送，请只复查断言或恢复约定起点")
+        index = len(self.report["steps"]) - int(retry)
         case = self.report["review"]["case"]
         reviewed = case["steps"][index]
         if plan.get("action") == "input":
             if plan.get("value") not in [case["data"][ref] for ref in reviewed["data_refs"]]:
                 raise ValueError("输入必须来自本定稿步骤引用的测试数据")
         result = run_step(self.device, plan, self.report_path.parent)
-        self.report["steps"].append(dict(index=index + 1, reviewed=reviewed, plan=plan, result=result))
+        if retry:
+            step = self.report["steps"][-1]
+            step.setdefault("attempts", []).append(dict(plan=step["plan"], result=step["result"]))
+            step.update(plan=plan, result=result)
+        else:
+            self.report["steps"].append(dict(index=index + 1, reviewed=reviewed, plan=plan, result=result))
+        return self.finish(result)
+
+    def resume(self):
+        self.active(pending=True)
+        if self.report["status"] != "pending":
+            raise ValueError("仅可复查待确认步骤")
+        step = self.report["steps"][-1]
+        previous = step["result"]
+        result = run_step(self.device, step["plan"], self.report_path.parent, previous=previous)
+        step.setdefault("attempts", []).append(dict(plan=step["plan"], result=previous))
+        step["result"] = result
+        return self.finish(result)
+
+    def finish(self, result):
         self.report["status"] = result["status"]
-        if result["status"] == "passed" and index + 1 < len(case["steps"]):
+        if result["status"] == "passed" and len(self.report["steps"]) < len(self.report["review"]["case"]["steps"]):
             self.report["status"] = "running"
         save_json(self.report_path, self.report)
         return result
-
