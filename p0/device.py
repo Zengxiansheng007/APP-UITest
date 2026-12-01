@@ -52,6 +52,16 @@ def save_pilot(root, pilot, *, evidence_kind="live"):
     if path.suffix.lower() != ".apk" or not path.is_file():
         raise ValueError("请选择 APK 安装文件")
     record.update(apk=str(path), apk_sha256=apk_digest(path), evidence_kind=evidence_kind)
+    if "goals" in pilot:
+        goals = pilot["goals"]
+        if not isinstance(goals, list) or not goals:
+            raise ValueError("请按演示顺序提供业务目标、终点控件和成功条件")
+        for goal in goals:
+            if (not isinstance(goal, dict) or goal.keys() - {"goal", "through_control", "success", "output", "previous_output"}
+                    or any(not isinstance(goal.get(k), str) or not goal[k].strip() for k in ("goal", "through_control"))
+                    or any(not isinstance(v, str) for v in goal.values())):
+                raise ValueError("目标需给出名称和终点控件，预期或前置产出可留待澄清")
+        record["goals"] = goals
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=root, delete=False, mode="w", encoding="utf-8") as file:
