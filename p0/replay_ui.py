@@ -1,0 +1,79 @@
+"""Engineering review, positive replay and evidence inspection in the workbench."""
+import json
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter.scrolledtext import ScrolledText
+
+from .replay import freeze, inspect_trace, load, replay
+
+
+def mount(parent, root):
+    root = Path(root).resolve()
+    bar = ttk.Frame(parent)
+    bar.pack(fill="x")
+    viewer = ScrolledText(parent, wrap="word")
+    viewer.pack(fill="both", expand=True)
+
+    def show(content):
+        viewer.delete("1.0", "end")
+        viewer.insert("1.0", content if isinstance(content, str) else
+                      json.dumps(content, ensure_ascii=False, indent=2))
+        viewer.update_idletasks()
+
+    def choose(folder, types):
+        return filedialog.askopenfilename(parent=parent, initialdir=root / folder,
+                                          filetypes=types)
+
+    def open_record(folder):
+        path = choose(folder, [("步骤报告与现场树", "*.json *.xml")])
+        if path:
+            show(Path(path).read_text(encoding="utf-8"))
+
+    def author():
+        path = choose("explorations", [("探索报告", "report.json")])
+        if not path:
+            return
+        trace, bindings = inspect_trace(root, path)
+        notes = []
+        for step in trace["steps"]:
+            show(step)
+            result = step["result"]
+            summary = (f"操作：{step['reviewed']['action']}\n业务预期：{step['reviewed']['expected']}\n"
+                       f"计划：{step['plan']['action']} / {step['plan']['target']}\n"
+                       f"等待：{step['plan']['timeout_s']} 秒 / {step['plan']['on_timeout']}\n"
+                       f"对象：{step['plan']['read']} 属性：{step['plan']['attribute']}\n"
+                       f"预期：{result['expected']} / 实际：{result['actual']}\n"
+                       f"操作前：{result['before']}\n比较现场：{result['evidence']}\n\n"
+                       "记录此动作与读值如何证明业务预期；证据不足请取消并返回探索。")
+            note = simpledialog.askstring(f"工程师复核 · 第 {step['index']} 步", summary, parent=parent)
+            if not note:
+                return
+            notes.append(note)
+        script = freeze(root, path, notes, reviewed_bindings=bindings)
+        show(f"固定脚本：{script}\n调试命令：python -m pdb \"{script}\" --confirm-start\n\n"
+             + script.read_text(encoding="utf-8"))
+
+    def positive():
+        pilot = load(root / "pilot.json")
+        if messagebox.askyesno("独立正向回放",
+                f"恢复办法：{pilot['recovery']}\n起点：{pilot['start_state']}\n"
+                f"角色：{pilot['role']}\n数据：{pilot['data']}\n\n确认已恢复并核对上述条件？",
+                parent=parent):
+            path = replay(root, True)
+            show(str(path) + "\n\n" + path.read_text(encoding="utf-8"))
+
+    def button(title, action):
+        def invoke():
+            try:
+                action()
+            except Exception as exc:
+                messagebox.showerror(title, str(exc), parent=parent)
+        ttk.Button(bar, text=title, command=invoke).pack(side="left")
+
+    button("打开探索记录", lambda: open_record("explorations"))
+    button("逐步复核并固化", author)
+    button("查看固定脚本", lambda: show((root / "frozen/fixed.py").read_text(encoding="utf-8")))
+    button("正向回放", positive)
+    button("打开回放报告", lambda: open_record("replays"))
+    return bar
+
