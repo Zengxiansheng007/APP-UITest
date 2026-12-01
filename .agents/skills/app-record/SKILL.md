@@ -13,3 +13,7 @@ description: 使用 APP 工作台记录绑定 Android 设备上的电脑操控�
 
 模拟手录使用模拟试点，指定 `evidence_kind: simulated`，在 `simulation` 提供 `video`、`getevent` 文件路径、`start_device_ms`、`duration_ms`、`orientation`、`display_size`、`x_range`、`y_range`。返回 complete 时仅交同编号 MP4 和 touch.json 到 test-case-authoring。partial 时按缺项补录。模拟样本只证明软件行为。
 
+核对落点时，以同一公开入口提交 `{"action":"align","video":"同编号.mp4","touch":"同编号.touch.json"}`。读取 `checks` 中每个事件的 `frame`（从 0 起）、`mapped_ms`、`observed_ms`、`error_ms`、`control` 和 `bounds`（右、下边界不含）。仅在 `verified` 为真时采用本次抽查结果，业务步骤排除 `calibration_ids`。模拟样本自动解码逐帧红点，控件名称来自经画面边框核对的模拟布局。
+
+一般视频先从同次 MP4 逐帧观察触点，记录独立观察 `observations`。每项给出 `event_id`、实际看见触点的 `frame`、画面像素 `observed_xy`、控件名称 `control` 和该帧的控件矩形 `bounds`。从触点映射时刻推算的帧不作独立观察。设备时钟需要校准时另填首尾两项 `anchors`，每项给出无副作用的手点编号和独立观察到的帧号。失败或画面无法辨认时，保留原件和缺项。
+
