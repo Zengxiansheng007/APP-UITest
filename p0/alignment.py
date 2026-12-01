@@ -206,6 +206,7 @@ def align(request):
         scale = (times[j]-offset)/(contacts[-1]["start_ms"]-origin)
         calibration.update([first["event_id"], last["event_id"]])
     for c in contacts:
+        c["video_interval_ms"] = [round(offset + (c[key] - origin)*scale) for key in ("start_ms", "end_ms")]
         for p in c["points"]:
             p["video_ms"] = round(offset + (p["device_ms"] - origin)*scale)
     checks = []
@@ -243,8 +244,22 @@ def align(request):
                            observed_xy=o["observed_xy"], frame=frame, control=o["control"], bounds=bounds,
                            label=o.get("label", o["control"]), error_ms=error,
                            passed=error <= 100 and contains(bounds, xy) and contains(bounds, o["observed_xy"])))
+        if "reaction" in o:
+            reaction = o["reaction"]
+            if not isinstance(reaction, dict) or type(reaction.get("frame")) is not int:
+                raise ValueError("页面反应需要引用原视频帧号")
+            at = reaction["frame"]
+            next_start = next((other["video_interval_ms"][0] for other in contacts
+                               if other["start_ms"] > c["start_ms"]), None)
+            if not (frame <= at < len(times)) or (next_start is not None and times[at] >= next_start):
+                raise ValueError("页面反应帧超出该动作的观察时段")
+            description = reaction.get("text")
+            if not isinstance(description, str) or not description.strip():
+                raise ValueError("请填写该帧可见的页面反应")
+            checks[-1]["reaction"] = dict(frame=at, video_ms=times[at], text=description.strip())
     return dict(recording_id=recording, evidence_kind=pair["evidence_kind"], contacts=contacts,
                 calibration_ids=sorted(calibration), checks=checks,
+                video_size=pair["video"]["size"],
                 verified=bool(checks) and all(c["passed"] for c in checks),
                 observation_method="decoded-simulated-markers" if auto else "video-frame-annotations",
                 label_source="simulated-layout" if auto else "video-frame-annotations")

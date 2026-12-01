@@ -196,6 +196,9 @@ def collect(request, pilot, directory, recording_id):
 
 
 def run(request):
+    if request.get("action") == "gestures":
+        from .gestures import gestures
+        return gestures(request)
     if request.get("action") == "align":
         from .alignment import align
         return align(request)
