@@ -13,6 +13,10 @@ description: 从 Android 工作台或独立请求办理真机准备、录制转�
 
 ## Validation
 
+建立独立 APP 安装时从源码运行 `python -m p0.install --upstream <上游发布根> --dest <新的项目目录>`。上游目录须分别包含 test-case-authoring、test-grill-me、test-point-discovery、archify，本端同时锁定四份完整发布的文件摘要。进入新目录后运行 `python -m p0.install --diagnose .`，查看十个 APP 入口及两项通用能力的版本、实际加载路径与资源缺口。本端宿主发现根为新目录内的 .agents/skills，运行时从 private/upstream 读取通用包。录制和双评审的 Android 接口见安装下的 private/android-authoring.md。
+
+PRD 梳理请求给出 intent=梳理测试点 和 input.prd（UTF-8 文件路径），先读取返回的锁定版阶段说明，再按其要求澄清和确认大纲。写待评稿时追加 review_request（上游 review_bundle 的 JSON 输入文件）和 output（尚未创建的目录）。上游校验大纲及每项规则的证据后返回 points、人工稿与 Agent 入口。
+
 核对发布版本、试点根、证据来源、尝试编号及返回结果。模拟验收、人工评审、真机观察分别记录。
 
 ## Safety
