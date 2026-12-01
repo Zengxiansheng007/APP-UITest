@@ -1,0 +1,4 @@
+interface:
+  display_name: "Android P0 独立回放"
+  short_description: "使用已发布版本和本次原件完成Android P0 独立回放"
+  default_prompt: "使用 $app-replay 为当前 Android 试点完成Android P0 独立回放。"

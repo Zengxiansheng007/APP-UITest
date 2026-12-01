@@ -4,7 +4,9 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from .replay import freeze, inspect_trace, load, replay
+from .public import invoke
+from .publication import read_active
+from .replay import load
 
 
 def mount(parent, root):
@@ -29,11 +31,27 @@ def mount(parent, root):
         if path:
             show(Path(path).read_text(encoding="utf-8"))
 
+    def call(entry, **body):
+        handoff = read_active(root)["handoff"]
+        reply = invoke(entry, dict(root=str(root), review_id=handoff["review_id"], version=handoff["version"], **body))
+        if reply["status"] != "returned":
+            raise ValueError(reply["reason"])
+        return reply["result"]
+
+    def script_path():
+        legacy = root / "frozen/fixed.py"
+        if legacy.is_file():
+            return legacy
+        return Path(read_active(root)["branch"]) / "tests/frozen/fixed.py"
+
     def author():
         path = choose("explorations", [("探索报告", "report.json")])
         if not path:
             return
-        trace, bindings = inspect_trace(root, path)
+        attempt = Path(path).parent.name
+        if Path(path).resolve() != root / "explorations" / attempt / "report.json":
+            raise ValueError("请选择本试点的探索报告")
+        trace = call("app-script-build", action="inspect", attempt=attempt)
         notes = []
         for step in trace["steps"]:
             show(step)
@@ -49,7 +67,8 @@ def mount(parent, root):
             if not note:
                 return
             notes.append(note)
-        script = freeze(root, path, notes, reviewed_bindings=bindings)
+        built = call("app-script-build", action="freeze", attempt=attempt, approvals=notes, reviewed_bindings=trace["bindings"])
+        script = Path(built["script"])
         show(f"固定脚本：{script}\n调试命令：python -m pdb \"{script}\" --confirm-start\n\n"
              + script.read_text(encoding="utf-8"))
 
@@ -59,11 +78,11 @@ def mount(parent, root):
                 f"恢复办法：{pilot['recovery']}\n起点：{pilot['start_state']}\n"
                 f"角色：{pilot['role']}\n数据：{pilot['data']}\n\n确认已恢复并核对上述条件？",
                 parent=parent):
-            path = replay(root, True, override)
-            show(str(path) + "\n\n" + path.read_text(encoding="utf-8"))
+            result = call("app-replay", confirmed=True, override=override)
+            show(str(result["html"]) + "\n\n" + Path(result["report"]).read_text(encoding="utf-8"))
 
     def negative():
-        manifest = load(root / "frozen/manifest.json")
+        manifest = load(script_path().with_name("manifest.json"))
         steps = load(root / manifest["exploration"])["steps"]
         number = simpledialog.askinteger("错误预期对照", "覆盖第几步的预期？", parent=parent,
                                          minvalue=1, maxvalue=len(steps))
@@ -86,7 +105,7 @@ def mount(parent, root):
 
     button("打开探索记录", lambda: open_record("explorations"))
     button("逐步复核并固化", author)
-    button("查看固定脚本", lambda: show((root / "frozen/fixed.py").read_text(encoding="utf-8")))
+    button("查看固定脚本", lambda: show(script_path().read_text(encoding="utf-8")))
     button("正向回放", run)
     button("错误预期对照", negative)
     button("打开回放报告", lambda: open_record("replays"))

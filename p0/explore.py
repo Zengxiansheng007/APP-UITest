@@ -17,12 +17,13 @@ class ObservationGap(ValueError):
 
 
 class AndroidDevice:
-    def __init__(self, pilot):
+    def __init__(self, pilot, *, transport=None):
+        self.transport = transport or adb
         self.serial = pilot["serial"]
         self.package = pilot["package"]
 
     def command(self, *args):
-        return adb("-s", self.serial, *args)
+        return self.transport("-s", self.serial, *args)
 
     def snapshot(self):
         remote = f"/data/local/tmp/p0-{uuid4().hex}.xml"

@@ -143,7 +143,7 @@ def begin(root, request):
     if active.exists():
         old = read_active(root)["handoff"]
         key, version = old["review_id"], old["version"]
-        if (root / "frozen").exists():
+        if (root / "frozen").exists() or (Path(old["publication"]["branch"]) / "tests/frozen").exists():
             raise ValueError("此试点已固化，无法重新交接")
         latest = store.get(key)
         if latest["version"] > version:
@@ -193,7 +193,7 @@ def publish(root, request):
                 raise ValueError("本试点已绑定另一个用例或分支")
             if old["version"] == version:
                 return read_active(root)["handoff"]
-            if (root / "frozen").exists() or old["version"] > version:
+            if (root / "frozen").exists() or (branch / "tests/frozen").exists() or old["version"] > version:
                 raise ValueError("已固化或选定版本已过期")
         return install(root, branch, packet, old)
 
@@ -247,7 +247,9 @@ def run(request):
     if action == "begin_review":
         return begin(root, request)
     if action == "publish":
-        return publish(root, request)
+        from .publication import publication_lock
+        with publication_lock(root):
+            return publish(root, request)
     if action == "open":
         return read_active(root)
     raise ValueError("请选择 compare、begin_review、publish 或 open")
