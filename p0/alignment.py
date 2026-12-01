@@ -257,7 +257,8 @@ def align(request):
             if not isinstance(description, str) or not description.strip():
                 raise ValueError("请填写该帧可见的页面反应")
             checks[-1]["reaction"] = dict(frame=at, video_ms=times[at], text=description.strip())
-    return dict(recording_id=recording, evidence_kind=pair["evidence_kind"], contacts=contacts,
+    return dict(**({"frame_times_ms": times} if request.get("include_frame_times") else {}),
+                recording_id=recording, evidence_kind=pair["evidence_kind"], contacts=contacts,
                 calibration_ids=sorted(calibration), checks=checks,
                 video_size=pair["video"]["size"],
                 verified=bool(checks) and all(c["passed"] for c in checks),
