@@ -14,7 +14,7 @@ from .review import ReviewStore, present, questions
 
 def candidate_path(root, value):
     path = (root / value).resolve(strict=True)
-    if path.parent.parent != root / "recordings" or not re.fullmatch(r"candidate(?:-\d+)?\.json", path.name):
+    if path.parent.parent != root / "recordings" or not re.fullmatch(r"candidate(?:-\d+)?(?:-v[0-9a-f]{64})?\.json", path.name):
         raise ValueError("请选择本试点录制目录的候选文件")
     return path
 
@@ -74,7 +74,7 @@ def phone_source(root, path, pilot, binding, request):
         start, end = step["video_interval_ms"]
         location = f"{touch.name}#{','.join(ids)} / {video.name} @ {start}–{end} ms"
         if (not ids or len(set(ids)) != len(ids) or not set(ids) <= contacts.keys() or used.intersection(ids)
-                or step["input"] != "" or not 0 <= start <= end <= pair["video"]["last_pts_ms"]
+                or not 0 <= start <= end <= pair["video"]["last_pts_ms"]
                 or step["source"] != location or any(step[k] != entry[k] for k in ("action","source","expected","expected_sources"))):
             raise ValueError("候选引用的触点、时段或业务步骤与原件不符")
         used.update(ids)
@@ -93,21 +93,70 @@ def phone_source(root, path, pilot, binding, request):
                     or check["error_ms"] > 100 or not contains(check["bounds"], xy)
                     or not contains(check["bounds"], check["observed_xy"])):
                 raise ValueError("独立触点核验未通过，请核对中段时差和落点")
+        check = checks[ids[0]]
+        typed = check.get("typed_input")
+        if typed or step["input"] or step.get("input_evidence"):
+            if (not typed or len(ids) != 1 or typed.get("public_test_data") is not True
+                    or check.get("control") not in ("keyboard-key", "ime-commit")
+                    or entry["data_refs"] != [typed.get("data_ref")] or typed["data_ref"] != "试点数据"
+                    or step["input"] != pilot["data"] or check["label"] != step["input"]
+                    or typed["before_text"] + step["input"] != typed["after_text"]):
+                raise ValueError("键入值与原帧观察或专用数据不符")
+            frames = step.get("input_evidence", [])
+            indices = [typed["before_frame"], check["frame"], typed["after_frame"]]
+            if [f["frame"] for f in frames] != indices or not indices[0] < indices[1] < indices[2]:
+                raise ValueError("缺少输入框前后与按键的原帧引用")
+            for frame in frames:
+                name = f"inspection/frame-{frame['frame']}-{frame['video_ms']}ms.png"
+                file = folder / name
+                if frame["file"] != name or file.resolve() != file or digest(file) != frame["sha256"]:
+                    raise ValueError("键入原帧引用或摘要不符")
+                evidence[file.relative_to(root).as_posix()] = frame["sha256"]
         step["traces"] = list(evidence)
     return dict(**item, path=path.relative_to(root).as_posix(), sha256=digest(path), evidence_sha256=evidence)
+
+
+def apply_rules(source, rules):
+    """Apply attributed business answers to a comparison copy; retain all recording gaps."""
+    case = source["case"]
+    original_questions = questions(case)
+    seen = set()
+    if not isinstance(rules, list):
+        raise ValueError("业务澄清须逐项提供步骤、预期与来源")
+    for rule in rules:
+        if (not isinstance(rule, dict) or rule.keys() != {"step", "expected", "source"}
+                or type(rule["step"]) != int or not 1 <= rule["step"] <= len(source["steps"])
+                or rule["step"] in seen or not present(rule["source"]) or not present(rule["expected"])):
+            raise ValueError("业务澄清须定位唯一的步骤和依据")
+        seen.add(rule["step"])
+        index = rule["step"] - 1
+        step, entry = source["steps"][index], case["steps"][index]
+        if step["expected"] and step["expected"] != rule["expected"]:
+            raise ValueError("已有预期与澄清不符，请保留原件并修订转写")
+        claim = dict(expected=rule["expected"], source=rule["source"])
+        entry["expected_sources"] = [*entry.get("expected_sources", []), claim]
+        step.update(expected=rule["expected"], expected_sources=entry["expected_sources"])
+        entry["expected"] = rule["expected"]
+        if step["gap"] in ("请在本入口澄清预期并重新转写", "请澄清本步业务成功条件"):
+            step["gap"] = ""
+    if "questions" in source:
+        source["questions"] = [q for q in source["questions"] if q not in original_questions] + questions(case)
 
 
 def compare(root, request):
     pilot = read(root / "pilot.json")
     binding = digest(root / "pilot.json")
     pc, phone = [candidate_path(root, request[m + "_candidate"]) for m in MODES]
-    if pc.name != "candidate.json":
+    if not re.fullmatch(r"candidate(?:-v[0-9a-f]{64})?\.json", pc.name):
         raise ValueError("请选择电脑操控入口的候选")
-    computer = _candidate(root, pc.parent, "computer", binding)
+    computer = _candidate(root, pc.parent, "computer", binding, pc)
     if (read(pc.parent / "computer.json")["pilot"] != pilot
             or computer["evidence_kind"] != pilot.get("evidence_kind", "live")):
         raise ValueError("电脑录制与当前试点不符")
-    annotations_path = pc.parent / "annotations.json"
+    annotation_file = computer.get("annotations_file", "annotations.json")
+    if not re.fullmatch(r"annotations(?:-v[0-9a-f]{64})?\.json", annotation_file):
+        raise ValueError("电脑注释须属于同次录制")
+    annotations_path = pc.parent / annotation_file
     notes = read(annotations_path) if annotations_path.exists() else {}
     if notes:
         computer["evidence_sha256"][annotations_path.relative_to(root).as_posix()] = digest(annotations_path)
@@ -123,7 +172,12 @@ def compare(root, request):
                 raise ValueError("电脑候选与原事件的业务注释不符")
     finger = phone_source(root, phone, pilot, binding, request)
     sources = dict(computer=computer, finger=finger)
-    for source in sources.values():
+    rules = request.get("step_rules", {})
+    if not isinstance(rules, dict) or rules.keys() - sources.keys():
+        raise ValueError("业务澄清须按 computer 和 finger 提供")
+    for mode, source in sources.items():
+        if mode in rules:
+            apply_rules(source, rules[mode])
         case = source["case"]
         if (case["title"] != pilot["goal"] or case["role"] != pilot["role"]
                 or case["preconditions"] != pilot["start_state"] or case["data"].get("试点数据") != pilot["data"]):
@@ -135,7 +189,7 @@ def compare(root, request):
     for i, (a, b) in enumerate(zip_longest(computer["steps"], finger["steps"]), 1):
         differences = [k for k in (*FIELDS,"business_data") if a is None or b is None or a[k] != b[k]]
         rows.append(dict(step=i, computer=a, finger=b, differences=differences))
-    return dict(sources=sources, rows=rows, pilot_sha256=binding)
+    return dict(sources=sources, rows=rows, pilot_sha256=binding, **({"step_rules":rules} if rules else {}))
 
 
 def resolve_comparison(root, request):
@@ -275,6 +329,7 @@ def publish(root, request):
         proof = read(proof_path(root, key, version))
         candidates = {m + "_candidate": proof["sources"][m]["path"] for m in MODES}
         checked = resolve_comparison(root, dict(**candidates, selected=proof["selected"], decisions=proof["decisions"],
+                                                step_rules=proof.get("step_rules", {}),
                                                 verify_existing="rechecked_alignment" in proof["sources"]["finger"],
                                                 ffmpeg=request.get("ffmpeg")))
         if "revision_reason" in proof:

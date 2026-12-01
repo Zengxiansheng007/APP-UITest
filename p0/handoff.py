@@ -17,11 +17,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _candidate(root, folder, mode, binding):
+def _candidate(root, folder, mode, binding, path=None):
     folder = (root / folder).resolve()
     if folder.parent != (root / "recordings").resolve() or not folder.name.startswith(mode + "-"):
         raise ValueError("请选择本试点对应入口的录制目录")
-    path = folder / "candidate.json"
+    path = path or folder / "candidate.json"
     raw = path.read_bytes()
     item = json.loads(raw)
     manifest = folder / ("computer.json" if mode == "computer" else "recording.json")

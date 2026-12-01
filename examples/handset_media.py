@@ -58,7 +58,7 @@ def write_events(path, contacts):
             stream.write(f"[ {stamp / 1000:.6f}] EV_SYN  SYN_REPORT  00000000\n")
 
 
-def generate(directory, ffmpeg, core=False, font=None, two_goals=False):
+def generate(directory, ffmpeg, core=False, font=None, two_goals=False, typed=False):
     directory = Path(directory).resolve()
     font = Path(font or Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/arial.ttf").resolve(strict=True)
     if not font.name.replace(".", "").replace("-", "").isalnum():
@@ -74,6 +74,10 @@ def generate(directory, ffmpeg, core=False, font=None, two_goals=False):
     labels = {"search": "SEARCH", "left": "PREV", "right": "NEXT",
               "order": "SIM-A001", "list": "LIST", "calibration": "SYNC"}
     filters = []
+    if typed:
+        labels["search"] = "IME COMMIT SIM-A001"
+        for label, visible in (("ORDER ID", "lt(n,15)"), ("ORDER ID SIM-A001", "gte(n,15)")):
+            filters.append(f"drawtext=fontfile={font.name}:text={label}:fontcolor=black:fontsize=10:x=8:y=177:enable='{visible}'")
     for name, (left, top, right, bottom) in CONTROLS.items():
         visibility = ":enable='gte(n,15)'" if two_goals and name == "order" else ""
         filters.append(f"drawbox=x={left}:y={top}:w={right-left}:h={bottom-top}:color=blue:t=2{visibility}")

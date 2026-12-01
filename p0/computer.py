@@ -29,6 +29,22 @@ def write(path, data):
         temp.unlink(missing_ok=True)
 
 
+def content_id(value):
+    raw = json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def save_candidate(path, value):
+    """Preserve the original and return a stable path for every changed transcription."""
+    if path.exists() and read(path) != value:
+        path = path.with_stem(f"{path.stem}-v{content_id(value)}")
+    if not path.exists():
+        write(path, value)
+    elif read(path) != value:
+        raise ValueError("候选修订文件内容与摘要不符")
+    return path
+
+
 class AdbScreen:
     def __init__(self, serial):
         self.serial = serial
@@ -128,6 +144,11 @@ class ComputerRecording:
         self.screen = None
 
     def transcribe(self, annotations=None):
+        from .publication import publication_lock
+        with publication_lock(self.folder):
+            return self._transcribe(annotations)
+
+    def _transcribe(self, annotations):
         meta = read(self.folder / "computer.json")
         if not meta["stopped"]:
             raise ValueError("请先停止并保存录制")
@@ -135,13 +156,14 @@ class ComputerRecording:
         if not paths:
             raise ValueError("本次未录到关键操作，请补录")
         notes_path = self.folder / "annotations.json"
-        notes = read(notes_path) if notes_path.exists() else {}
+        original_notes = read(notes_path) if notes_path.exists() else {}
+        latest = self.folder / "annotations-latest.json"
+        notes = read(latest) if latest.exists() else dict(original_notes)
         if annotations:
             for index, fields in annotations.items():
                 if not 1 <= int(index) <= len(paths):
                     raise ValueError("步骤序号超出本次录制范围")
                 notes[str(index)] = {**notes.get(str(index), {}), **fields}
-            write(notes_path, notes)
         steps, case_steps = [], []
         pilot = meta["pilot"]
         data = {"试点数据": pilot["data"]}
@@ -175,5 +197,13 @@ class ComputerRecording:
                     source=f"recordings/{self.folder.name}/computer.json", data=data, steps=case_steps)
         result = dict(mode="computer", evidence_kind=pilot.get("evidence_kind", "live"),
                       pilot_sha256=meta["pilot_sha256"], case=case, steps=steps)
-        write(self.folder / "candidate.json", result)
-        return result
+        canonical = self.folder / "candidate.json"
+        if notes != original_notes:
+            if canonical.exists():
+                notes_path = self.folder / f"annotations-v{content_id(notes)}.json"
+                result["annotations_file"] = notes_path.name
+            write(notes_path, notes)
+        target = save_candidate(canonical, result)
+        if annotations:
+            write(latest, notes)
+        return dict(result, candidate_path=str(target.resolve()))

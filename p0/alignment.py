@@ -244,6 +244,26 @@ def align(request):
                            observed_xy=o["observed_xy"], frame=frame, control=o["control"], bounds=bounds,
                            label=o.get("label", o["control"]), error_ms=error,
                            passed=error <= 100 and contains(bounds, xy) and contains(bounds, o["observed_xy"])))
+        if "typed_input" in o:
+            typed = o["typed_input"]
+            if not isinstance(typed, dict):
+                raise ValueError("输入观察须关联原帧与专用数据")
+            before, after = typed.get("before_frame"), typed.get("after_frame")
+            previous_end = max((other["video_interval_ms"][1] for other in contacts
+                                if other["end_ms"] < c["start_ms"]), default=-1)
+            next_start = min((other["video_interval_ms"][0] for other in contacts
+                              if other["start_ms"] > c["end_ms"]), default=float("inf"))
+            if (o["control"] not in ("keyboard-key", "ime-commit") or not checks[-1]["passed"]
+                    or typed.get("public_test_data") is not True or typed.get("data_ref") != "试点数据"
+                    or not isinstance(typed.get("field"), str) or not typed["field"].strip()
+                    or not isinstance(typed.get("before_text"), str) or not o.get("label")
+                    or typed["before_text"] + o["label"] != typed.get("after_text")
+                    or o["label"] != pair["pilot"]["data"]
+                    or type(before) != int or type(after) != int or not 0 <= before < frame < after < len(times)
+                    or not previous_end <= times[before] < times[after] < next_start):
+                raise ValueError("键入需由同次输入框前后原帧、可见按键及专用公开数据共同支持")
+            checks[-1]["typed_input"] = {k:typed[k] for k in ("before_frame", "after_frame", "before_text",
+                                                               "after_text", "data_ref", "field", "public_test_data")}
         if "reaction" in o:
             reaction = o["reaction"]
             if not isinstance(reaction, dict) or type(reaction.get("frame")) is not int:
