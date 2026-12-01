@@ -33,7 +33,7 @@ def dispatch(request):
         return dict(owner="app-uitest", entry="app-uitest", status="missing", reason="请选择所需平台自身的入口")
     intent = str(request.get("intent", ""))
     target = request.get("entry") or next((name for name, terms in INTENTS if any(t in intent for t in terms)), None)
-    if target not in catalog()["entries"]:
+    if not isinstance(target, str) or target not in catalog()["entries"]:
         return dict(owner="app-uitest", entry="app-uitest", status="missing", reason="请说明本次任务或指定完整承办入口")
     body = request.get("input", {})
     if isinstance(body, dict) and target == "test-case-authoring" and any(t in intent for t in ("转写","转为","转成")):
