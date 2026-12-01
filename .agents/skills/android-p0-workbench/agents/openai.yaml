@@ -1,0 +1,4 @@
+interface:
+  display_name: "Android P0 工作台"
+  short_description: "从双入口真机录制和双评审走到无模型独立回放"
+  default_prompt: "使用 $android-p0-workbench 处理这个 Android 试点。"
