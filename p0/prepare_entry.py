@@ -44,7 +44,7 @@ def capture_start(observed, folder):
         return observed
     path = folder.resolve() / "start.png"
     path.write_bytes(png)
-    return dict(observed, screenshot=dict(file=str(path), sha256=hashlib.sha256(png).hexdigest()))
+    return dict(observed, screenshot=path.name, screenshot_sha256=hashlib.sha256(png).hexdigest())
 
 
 def run(request: dict) -> dict:

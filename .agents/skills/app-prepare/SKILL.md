@@ -15,6 +15,8 @@ description: 为 Android P0 选定一台设备、一个 APK 和可恢复的核�
 
 ## Validation
 
+首次 bind 通过起点检查后保存绑定。已有目录接受相同绑定，另一业务或恢复办法请换用独立 root。有设备截图时，用返回的 attempt 定位 preparations/<attempt>/start.png，并与 observation.screenshot_sha256 核对。
+
 项目根目录 LICENSE 是本项目的 MIT 许可证。设备采集与差异计算见 p0/device.py，入口见 p0/prepare_entry.py。可通过 IDE 在 run、observe 或 check_start 设置断点，从模块 p0 调试同一条命令。用 `python -m unittest discover -s tests -p test_prepare_entry.py -v` 复验离线请求。
 
 ## Safety

@@ -88,10 +88,14 @@ def run(request: dict) -> dict:
                             expected=plan.get("expected"), actual=result.get("actual"),
                             artifacts=artifacts, sha256=hashes, changed=changed,
                             missing=missing, source=sources.get(index)))
-    start_image = (data.get("start") or {}).get("screenshot")
+    start = data.get("start") or {}
+    start_image = artifact(folder, start.get("screenshot"), (".png",))
+    if start_image and "screenshot_sha256" in start:
+        if hashlib.sha256(Path(start_image).read_bytes()).hexdigest() != start["screenshot_sha256"]:
+            start_image = None
     return dict(kind=kind, attempt=attempt, review_id=case_id, version=version,
                 package=(data.get("pilot") or {}).get("package"), report=str(report), steps=entries,
-                start_screenshot=artifact(folder, start_image, (".png",)))
+                start_screenshot=start_image)
 
 
 def main():
