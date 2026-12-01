@@ -1,0 +1,4 @@
+interface:
+  display_name: "查找步骤原件"
+  short_description: "按试点、尝试和步骤重建离线证据索引"
+  default_prompt: "使用 $app-evidence 处理当前 Android 试点请求。"
