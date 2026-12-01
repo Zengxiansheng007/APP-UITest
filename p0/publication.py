@@ -55,6 +55,15 @@ def read_active(root):
     return dict(handoff=handoff, manifest=manifest, branch=str(branch), source=source, data=data)
 
 
+def selected(request):
+    release = read_active(request["root"])
+    packet = release["handoff"]
+    if (type(request["version"]) is not int or request["version"] != packet["version"]
+            or request["review_id"] != packet["review_id"]):
+        raise ValueError("所选用例或版本与生效发布不符")
+    return release
+
+
 def case_digest(case):
     payload = json.dumps(case, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()

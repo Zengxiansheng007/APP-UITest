@@ -19,6 +19,8 @@ PRD 梳理请求给出 intent=梳理测试点 和 input.prd（UTF-8 文件路径
 
 核对发布版本、试点根、证据来源、尝试编号及返回结果。模拟验收、人工评审、真机观察分别记录。
 
+隔离安装试验从项目源码运行 `python -m p0.lifecycle <隔离主机根> app seed <独立APP安装目录>`。已具备 Web 安装时将平台改为 `web` 并指定含 `skills/` 的独立 Web 安装目录。记录返回的 revision。业务目录使用安装副本外的绝对路径。继续使用同一命令前缀 `python -m p0.lifecycle <隔离主机根> app`，按需追加 `run <入口> --request <绝对路径>`、`upgrade <子入口> <新包> <版本>`、`history`、`rollback <修订编号>` 或 `uninstall`。总入口发起的探索或评审从同一试点根续接启动修订。
+
 ## Safety
 
 手机手录等待明确启动要求。使用已登录状态及专用数据。模型探索按本次厂商和数据授权处理，固定回放关闭模型。

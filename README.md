@@ -55,3 +55,25 @@ python -m unittest discover -s tests -v
 在工作台「Appium 探索」页或通过 `app-explore` 选择已发布的用例。Codex 在 Appium MCP 会话上执行入口返回的具体工具调用，再把该调用的回执交还同一尝试。点击后等待读值时沿用原步骤。工具、参数和恢复规则见 [app-explore](.agents/skills/app-explore/SKILL.md)。
 
 厂商建议按本次已授权的模型和测试内容请求。判断业务是否成功时，比较本次步骤原件的独立读值和定稿预期。固定脚本关闭模型回放。离线可分别调用 app-evidence 查原件、app-verify 复核某步、app-report 重建一次尝试的中文报告。
+
+## 隔离副本的升级和回滚
+
+在项目源码根用下列命令管理专用隔离目录。APP 安装来自 `p0.install`，Web 安装需包含本端完整 `skills/` 和锁定的四个上游包。命令返回每个平台独立的修订编号、入口路径和版本。业务用例、报告和请求应放在安装副本外的绝对路径。
+
+```powershell
+python -m p0.lifecycle <隔离主机根> app seed <独立APP安装目录>
+python -m p0.lifecycle <隔离主机根> web seed <独立Web安装目录>
+python -m p0.lifecycle <隔离主机根> app upgrade app-script-build <新包目录> 1.1.1
+python -m p0.lifecycle <隔离主机根> app history
+python -m p0.lifecycle <隔离主机根> app run app-script-build --request <请求绝对路径>
+python -m p0.lifecycle <隔离主机根> app run --revision <历史修订> app-report --request <请求绝对路径>
+python -m p0.lifecycle <隔离主机根> web run --script scripts/ui_test_suite.py ui-test catalog
+python -m p0.lifecycle <隔离主机根> app rollback <已登记修订>
+python -m p0.lifecycle <隔离主机根> app uninstall
+```
+
+更新包以同名 `SKILL.md` 为入口。更新 APP 平台子 Skill 的 Python 适配器时，在包根放置 `entry.py`，保持原模块接口。对 Web 子 Skill 或四个上游使用其完整包目录，以安装内容 SHA-256 锁定版本。仅向隔离副本提供已审查的本地发布包。
+
+通过 `run` 调用时，运行持有平台锁直至子进程退出。繁忙时升级、回滚或卸载返回数据库锁定错误，运行完成后可重试。APP 使用试点根和业务编号记录跨调用探索、评审的启动修订。继续同一尝试或评审时，由单项入口或总入口续接启动修订。迁入的在途操作缺少启动修订时，须核对原始安装并显式指定 `--revision`。
+
+卸载先撤下本端生效修订，明确列出停止的在途工作，再清理各修订拥有且摘要一致的文件，保留业务目录和本地改写的文件。文件被占用时，解除占用后再次执行 `uninstall` 完成清理。查看旧固化结果可给 `app-replay` 提交 `{"action":"inspect_manifest","manifest":"<清单绝对路径>"}`。入口读取旧版无格式标记及 `app.fixed.v1` 的清单，核对脚本摘要并返回用例版本，遇到未知格式时指出收到的标识与支持的版本。
