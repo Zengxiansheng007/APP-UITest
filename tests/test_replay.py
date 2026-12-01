@@ -67,10 +67,12 @@ class ReplayTest(unittest.TestCase):
                    "sha256sum /x/base.apk": digest.encode(),
                    "screencap -p": b"\x89PNG\r\n\x1a\nfixture"}
         live = CapturedDevice(["Chat", "before", "QW2026", "Chat", "before", "FRESH",
-                               "Chat", "before", "QW2026"])
+                               "Chat", "before", "QW2026", "Chat", "before", "NO_NODE"])
         def fixture_adb(args, **kwargs):
             cmd = " ".join(args[4:] if args[1] == "-s" else args[1:])
             data = live.snapshot() if cmd.startswith("cat ") else outputs.get(cmd, b"")
+            if b'text="NO_NODE"' in data:
+                data = b"<hierarchy/>"
             return SimpleNamespace(stdout=data, stderr=b"", returncode=0)
         with patch.object(subprocess, "run", fixture_adb):
             with self.assertRaisesRegex(ValueError, "正向"):
@@ -79,6 +81,10 @@ class ReplayTest(unittest.TestCase):
             original = passed.read_bytes()
             failed = replay(self.root, True, (1, "WRONG"))
             detected = replay(self.root, True, (1, "WRONG"))
+            missing = json.loads(replay(self.root, True, (1, "WRONG")).read_bytes())
+        self.assertEqual(("pending", "inconclusive"), (missing["status"], missing["control_outcome"]))
+        self.assertEqual("pending", missing["steps"][0]["result"]["status"])
+        self.assertIsNone(missing["steps"][0]["result"]["actual"])
         positive, control = [json.loads(p.read_text(encoding="utf-8")) for p in [passed, failed]]
         self.assertNotEqual(passed.parent, failed.parent)
         self.assertEqual("passed", positive["status"])
@@ -89,6 +95,12 @@ class ReplayTest(unittest.TestCase):
         matching = json.loads(detected.read_text(encoding="utf-8"))
         self.assertEqual("detected", matching["control_outcome"])
         self.assertEqual(1, matching["failed_step"])
+        target = matching["steps"][0]
+        self.assertEqual("failed", matching["status"])
+        self.assertEqual(matching["status"], target["result"]["status"])
+        self.assertEqual(matching["reason"], target["result"]["reason"])
+        self.assertEqual("pending", target["result"]["observation_status"])
+        self.assertEqual("pending", target["plan"]["on_timeout"])
         self.assertEqual("WRONG", matching["steps"][0]["result"]["expected"])
         self.assertEqual("QW2026", matching["steps"][0]["result"]["actual"])
         self.assertEqual(passed, self.root / matching["positive_report"])
