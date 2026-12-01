@@ -74,7 +74,12 @@ def generate(directory, ffmpeg, core=False, font=None, two_goals=False, typed=Fa
     labels = {"search": "SEARCH", "left": "PREV", "right": "NEXT",
               "order": "SIM-A001", "list": "LIST", "calibration": "SYNC"}
     filters = []
-    if typed:
+    if typed == "keys":
+        labels.update(search="KEY 0", order="KEY 1")
+        states = [("SIM-A0", "lt(n,15)"), ("SIM-A00", "between(n,15,68)"), ("SIM-A001", "gte(n,69)")]
+        for value, visible in states:
+            filters.append(f"drawtext=fontfile={font.name}:text=ORDER ID {value}:fontcolor=black:fontsize=10:x=8:y=177:enable='{visible}'")
+    elif typed:
         labels["search"] = "IME COMMIT SIM-A001"
         for label, visible in (("ORDER ID", "lt(n,15)"), ("ORDER ID SIM-A001", "gte(n,15)")):
             filters.append(f"drawtext=fontfile={font.name}:text={label}:fontcolor=black:fontsize=10:x=8:y=177:enable='{visible}'")

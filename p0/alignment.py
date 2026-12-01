@@ -258,7 +258,7 @@ def align(request):
                     or not isinstance(typed.get("field"), str) or not typed["field"].strip()
                     or not isinstance(typed.get("before_text"), str) or not o.get("label")
                     or typed["before_text"] + o["label"] != typed.get("after_text")
-                    or o["label"] != pair["pilot"]["data"]
+                    or not pair["pilot"]["data"].startswith(typed["after_text"])
                     or type(before) != int or type(after) != int or not 0 <= before < frame < after < len(times)
                     or not previous_end <= times[before] < times[after] < next_start):
                 raise ValueError("键入需由同次输入框前后原帧、可见按键及专用公开数据共同支持")

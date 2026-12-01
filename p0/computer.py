@@ -31,7 +31,7 @@ def write(path, data):
 
 def content_id(value):
     raw = json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
+    return hashlib.sha256(raw).hexdigest()[:20]  # Keep revision names usable inside Windows package temp paths.
 
 
 def save_candidate(path, value):
@@ -202,7 +202,10 @@ class ComputerRecording:
             if canonical.exists():
                 notes_path = self.folder / f"annotations-v{content_id(notes)}.json"
                 result["annotations_file"] = notes_path.name
-            write(notes_path, notes)
+            if notes_path.exists() and read(notes_path) != notes:
+                raise ValueError("注释修订摘要冲突，请核对已有候选")
+            if not notes_path.exists():
+                write(notes_path, notes)
         target = save_candidate(canonical, result)
         if annotations:
             write(latest, notes)

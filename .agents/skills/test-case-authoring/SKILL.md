@@ -5,6 +5,8 @@ description: 从完整手写 P0 或平台分支交来的候选编写中文功能
 
 # 用例编写
 
+连续逐键输入按触点保留独立步骤。input 存本次键入的字符，input_after 存输入框在该次键入后的完整可见值。例如已有 SIM-A0 时，依次按 0、1 分别得到 SIM-A00、SIM-A001，两个输入值分别为 0、1。每个中间值须与登记的公开数据前缀相符。对照时可看到电脑端一次提交与手机多步键入的粒度差异，逐项记录裁决。
+
 转写修订后使用返回的 candidate_path（电脑）或 candidate_paths（手机），原文件可用于重开旧版。已辨认的虚拟按键或输入法提交可从 observations 的同次触点关联键入。Codex 核对键入前输入框、可见键及键入后输入框的原视频帧，填写 control 为 keyboard-key 或 ime-commit，label 为该键或提交的文字，另附 `"typed_input":{"data_ref":"试点数据","field":"ORDER ID","public_test_data":true,"before_frame":13,"before_text":"","after_frame":16,"after_text":"SIM-A001"}`。仅处理专用公开数据。普通点选订单保持空 input。无法读清键入过程时保留疑问，必要时补录。业务预期由 app-handoff 的 step_rules 集中关联。
 
 从项目根目录运行 `python -m p0 invoke test-case-authoring --request 请求.json`。使用项目的 Python 3.11。请求文件为 UTF-8 JSON。版本评审须设置 `root`。手机双原件转写只需指定视频和触点路径。
