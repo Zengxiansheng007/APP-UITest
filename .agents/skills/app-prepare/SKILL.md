@@ -1,6 +1,6 @@
 ---
 name: app-prepare
-description: 为 Android P0 选定一台设备、一个 APK 和可恢复的核心业务起点，比较当前页面、角色与数据，解释起点差异。适用于准备录制与两次回放前的恢复复核。
+description: 为 Android P0 选定一台设备、一个 APK 和可恢复的核心业务起点，比较当前页面、角色与数据。Use when binding a pilot or checking the restored start before recording, exploration or replay.
 ---
 
 # 核对 Android 试点起点
@@ -13,4 +13,10 @@ description: 为 Android P0 选定一台设备、一个 APK 和可恢复的核�
 4. 已获现场授权时，使用单独的 root 和 evidence_kind=live。可以从工作台“试点与起点”选择真机及 APK，也可按示例构造 bind 请求。CLI 通过 ADB 读取绑定设备的实际包摘要、版本、Activity 及可见文字。context 中的 role、data、start_state 逐项填写工程师本次对照现场后的结果。缺项时核对结果会提示“未核对”。
 5. 在 pilot.goal 写明只读路径代表的核心业务；若 mode 为 write，在 lookup 写明按哪个标识查回本次写入记录，在 recovery 中写明如何恢复数据与页面。按 recovery 恢复后用 recheck 再读现场。
 
+## Validation
+
 项目根目录 LICENSE 是本项目的 MIT 许可证。设备采集与差异计算见 p0/device.py，入口见 p0/prepare_entry.py。可通过 IDE 在 run、observe 或 check_start 设置断点，从模块 p0 调试同一条命令。用 `python -m unittest discover -s tests -p test_prepare_entry.py -v` 复验离线请求。
+
+## Safety
+
+模拟试点使用独立目录与测试数据。真机路径核对所选设备编号、APK 和本次授权。

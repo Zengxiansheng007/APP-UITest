@@ -70,6 +70,24 @@ class Pilot:
             raise ValueError("模拟独立目标或前置引用核对失败")
         return candidates["candidate_paths"]
 
+    def handwritten(self):
+        draft = self.call("test-case-authoring", action="create", branch="handwritten", case={
+            "用例标题": "按编号查回订单详情", "角色": "查询员", "前置条件": "已登录订单列表",
+            "测试数据": {"订单编号": "SIM-A001"}, "材料来源": "同业务手写模拟样例",
+            "业务步骤": [{"业务操作": "点按 SIM-A001 订单行", "引用数据": ["订单编号"],
+                      "预期结果": "详情显示 SIM-A001", "步骤来源": "同业务手写模拟样例第 1 步"}],
+        })
+        identity = dict(id=draft["id"], version=draft["version"])
+        self.review(identity)
+        record = self.call("test-case-authoring", action="open", **identity)
+        if record["state"] != "final" or len(record["confirmations"]) != 2:
+            raise ValueError("独立手写版本缺少两次模拟评审")
+        return identity
+
+    def review(self, identity):
+        for action, who in [("confirm_rules", "模拟规则评审人"), ("confirm_full", "模拟全文评审人")]:
+            self.call("test-case-authoring", action=action, evidence_kind="simulated", reviewer=who, **identity)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
