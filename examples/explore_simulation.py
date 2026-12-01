@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from examples.prepare_simulation import make_request
+from p0.case_projection import project
 from p0.exploration import save_json
 from p0.public import invoke
 from p0.publication import ASSETS, case_digest, digest
@@ -40,13 +41,13 @@ def make_trial(root):
     branch = root / "sample-publication"
     for name in ASSETS:
         (branch / name).parent.mkdir(parents=True, exist_ok=True)
-    save_json(branch / ASSETS[0], dict(schema_version="ui-test.source-case.v2", case_id=key,
-              case_version=1, title=case["title"], steps=[dict(intent=step["action"],
-              expected_result=step["expected"], evidence=[step["source"]])]))
-    save_json(branch / ASSETS[1], case["data"])
-    (branch / ASSETS[2]).write_text("模拟发布样本\n点击 SIM-A001 订单行并核对详情编号", encoding="utf-8")
+    branch_id = "orders-simulated"
+    source, data, human = project(case, key, 1, branch_id)
+    save_json(branch / ASSETS[0], source)
+    save_json(branch / ASSETS[1], data)
+    (branch / ASSETS[2]).write_text(human, encoding="utf-8")
     binding = dict(review_id=key, version=1, pilot_sha256=digest(root / "pilot.json"))
-    save_json(branch / "release.json", dict(schema="app-uitest.release.v1", state="active", **binding,
+    save_json(branch / "release.json", dict(schema="app-uitest.release.v1", state="active", branch_id=branch_id, **binding,
               files={name: digest(branch / name) for name in ASSETS}, case_sha256=case_digest(case)))
     packet = dict(**binding, case=case, publication=dict(branch=str(branch), manifest_sha256=digest(branch / "release.json")))
     save_json(root / "handoff.json", packet)
