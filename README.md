@@ -15,7 +15,9 @@ python -m p0 --root runs/qwen
 
 可从“打开 Inspector / IDE”选择已安装的调试工具。固化前修改业务规则时，先保存交接用例的新修订，并在原录制入口更新转写。重新对照候选、完成两次评审并发布后，旧交接原文保存在试点的 `handoff-history` 目录。
 
-完整操作见[项目 Skill](.agents/skills/android-p0-workbench/SKILL.md)。每个试点使用独立目录，APK、截图、业务输入和评审数据库保存在本机。请保留整份试点目录以便从原始材料重开。单元测试在临时目录运行。
+完整操作见[项目 Skill](.agents/skills/app-uitest/SKILL.md)。在工作台的「项目 Skill」页选择承办入口，或运行 `python -m p0 list` 查看版本，再用 `python -m p0 invoke <入口名> --request <请求.json>` 办理。每个试点使用独立目录。正式分支保留发布清单、业务源用例、测试数据及中文四列表格，试点目录保存录制、评审历史及尝试原件。
+
+手机手录还需要 FFmpeg。可将可执行文件的绝对路径放入当前进程的 `P0_FFMPEG`，或将 ffmpeg 加入 PATH。在「手机手点」页填写已核对的触屏节点并启动可见终端。两路均就绪后在手机上操作，最后在该终端按一次 Ctrl+C。用「打开双原件并转写」选择同次 MP4 和触点文件。已有静态画面录制仍可从历史入口重开。
 
 ```powershell
 python -m unittest discover -s tests -v
@@ -25,6 +27,6 @@ python -m unittest discover -s tests -v
 
 ## 连接探索 Agent
 
-在工作台“真机探索”选定已交接的用例和版本。在支持 stdio 的 MCP 客户端将命令设为运行本项目的 Python，参数设为 `-m p0.explore_mcp --root <试点绝对目录>`，工作目录设为仓库根目录。先调用 context 核对版本与数据，确认现场后调用 prepare，再用 observe 读取本步页面。run_step 接收该步动作、定位、读值属性、预期与超时规则。动作前定位失败时，用 observe 重新观察并修正 run_step 的定位。动作已发送且断言待确认时，用 observe 检查现场，再用 resume 或工作台“仅复查当步断言”重读。原尝试保存在报告的 attempts 中。若设备未确认动作是否送达，请恢复约定起点后重新准备。
+在工作台「Appium 探索」页或通过 `app-explore` 选择已发布的用例。Codex 在 Appium MCP 会话上执行入口返回的具体工具调用，再把该调用的回执交还同一尝试。点击后等待读值时沿用原步骤。工具、参数和恢复规则见 [app-explore](.agents/skills/app-explore/SKILL.md)。
 
-需要厂商建议时，工作台使用 P0_MODEL_ENDPOINT、P0_MODEL_NAME 和进程内的 P0_MODEL_KEY。使用本次实际授权的完整厂商地址、模型和输入。模型建议只能帮助决定下一步去哪里观察。固定脚本直接通过设备读取业务值。
+厂商建议按本次已授权的模型和测试内容请求。判断业务是否成功时，比较本次步骤原件的独立读值和定稿预期。固定脚本关闭模型回放。离线可分别调用 app-evidence 查原件、app-verify 复核某步、app-report 重建一次尝试的中文报告。

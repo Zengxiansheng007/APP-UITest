@@ -24,6 +24,9 @@ def mount(parent, root):
     ttk.Label(toolbar, text="触屏节点").pack(side="left")
     touch_device = tk.StringVar()
     ttk.Entry(toolbar, textvariable=touch_device, width=22).pack(side="left")
+    enable_touches = tk.BooleanVar(value=False)
+    ttk.Checkbutton(panel, variable=enable_touches,
+                    text="允许本段临时开启手机「显示点按操作」，结束后恢复原值").pack(anchor="w")
     ttk.Label(panel, textvariable=status, wraplength=950).pack(anchor="w")
     body = ttk.Frame(panel)
     body.pack(fill="both", expand=True)
@@ -100,7 +103,8 @@ def mount(parent, root):
         if current_result and not current_result.exists():
             raise ValueError("当前终端仍在采集或收尾，请查看该终端")
         response = invoke("app-record", dict(root=str(root), mode="finger", evidence_kind="live",
-                          manual_requested=True, device_path=touch_device.get().strip()))
+                          manual_requested=True, device_path=touch_device.get().strip(),
+                          allow_temporary_show_touches=enable_touches.get()))
         if response["status"] != "returned":
             raise ValueError(response["reason"])
         result = response["result"]

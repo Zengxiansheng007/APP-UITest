@@ -11,7 +11,42 @@ def catalog():
     return json.loads((PACKAGE / "release.json").read_text(encoding="utf-8"))
 
 
+INTENTS = (
+    ("test-point-discovery", ("测试点", "梳理范围")),
+    ("test-case-authoring", ("转写", "转为", "转成", "手写用例", "规则评审", "全文评审")),
+    ("app-report", ("报告",)),
+    ("app-verify", ("断言", "核验读值", "复核读值")),
+    ("app-evidence", ("原件", "证据索引", "现场证据")),
+    ("app-handoff", ("交接", "对照候选", "发布定稿")),
+    ("app-script-build", ("固化", "编写脚本")),
+    ("app-replay", ("独立回放", "错误预期对照", "正向回放")),
+    ("app-explore", ("探索",)),
+    ("app-record", ("录制", "手录", "重开录制")),
+    ("app-prepare", ("起点", "绑定试点", "准备设备")),
+)
+
+
+def dispatch(request):
+    if not isinstance(request, dict):
+        return dict(owner="app-uitest", entry="app-uitest", status="invalid", reason="总入口请求须为 JSON 对象")
+    if request.get("platform", "android") not in ("android", "app"):
+        return dict(owner="app-uitest", entry="app-uitest", status="missing", reason="请选择所需平台自身的入口")
+    intent = str(request.get("intent", ""))
+    target = request.get("entry") or next((name for name, terms in INTENTS if any(t in intent for t in terms)), None)
+    if target not in catalog()["entries"]:
+        return dict(owner="app-uitest", entry="app-uitest", status="missing", reason="请说明本次任务或指定完整承办入口")
+    body = request.get("input", {})
+    if isinstance(body, dict) and target == "test-case-authoring" and any(t in intent for t in ("转写","转为","转成")):
+        body = dict(body)
+        body.setdefault("action", "transcribe")
+        body.setdefault("branch", "android-appium")
+        body.setdefault("mode", "finger" if ("touch" in body or "video" in body or "手录" in intent) else "computer")
+    return dict(invoke(target, body), routed_by="app-uitest")
+
+
 def invoke(name, request):
+    if name in ("app-uitest", "android-p0-workbench"):
+        return dispatch(request)
     release = catalog()
     entry = release["entries"].get(name)
     if entry is None:

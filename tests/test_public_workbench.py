@@ -6,6 +6,19 @@ import unittest
 
 
 class PublicWorkbenchTest(unittest.TestCase):
+    def test_main_skill_routes_a_single_offline_request_and_keeps_web_separate(self):
+        from p0.public import invoke
+        for wording, target in (("查上次回放第 2 步的原件", "app-evidence"),
+                                ("重出昨天的回放报告", "app-report"),
+                                ("复核第 2 步业务断言", "app-verify"),
+                                ("把手机手录转为功能测试用例", "test-case-authoring")):
+            with self.subTest(wording=wording):
+                response = invoke("app-uitest", {"intent": wording, "input": {}})
+                self.assertEqual(target, response["entry"])
+                self.assertEqual("app-uitest", response["routed_by"])
+        foreign = invoke("app-uitest", {"intent": "重建执行报告", "platform": "web"})
+        self.assertEqual("missing", foreign["status"])
+
     def test_workbench_invokes_prepare_with_a_simulated_observation(self):
         import tkinter as tk
         from tkinter import ttk
