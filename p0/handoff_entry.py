@@ -2,10 +2,9 @@
 from itertools import zip_longest
 from pathlib import Path, PureWindowsPath
 import re
-import shutil
 from tempfile import TemporaryDirectory
 
-from .alignment import read_contacts
+from .alignment import align, contains, observations, read_contacts
 from .case_projection import project
 from .computer import read, write
 from .handoff import FIELDS, MODES, _candidate
@@ -20,7 +19,7 @@ def candidate_path(root, value):
     return path
 
 
-def phone_source(root, path, pilot, binding):
+def phone_source(root, path, pilot, binding, request):
     item = read(path)
     folder = path.parent
     recording = folder.name
@@ -44,6 +43,29 @@ def phone_source(root, path, pilot, binding):
         raise ValueError("触点文件中的试点信息与绑定不符")
     case = item["case"]
     contacts = {c["event_id"]: c for c in read_contacts(pair)}
+    alignment = item.get("alignment", {})
+    if not alignment and request.get("verify_existing") is True:
+        options = dict(video=str(video), touch=str(touch), ffmpeg=request.get("ffmpeg"))
+        if item.get("alignment_anchors"):
+            options["anchors"] = item["alignment_anchors"]
+        rechecked = align(options)
+        alignment = dict(verified=rechecked["verified"], method=rechecked["observation_method"], checks=rechecked["checks"])
+        item["rechecked_alignment"] = alignment  # Read-only recovery for earlier candidates with both originals.
+    if alignment.get("verified") is not True or not alignment.get("checks"):
+        raise ValueError("手机候选缺少独立中段触点核验结果，请从双原件重新转写")
+    checks = {c["event_id"]: c for c in alignment["checks"]}
+    origin = pair["video_origin_device_ms"]
+    offset, scale = pair["video"]["first_pts_ms"], 1
+    anchors = item.get("alignment_anchors", pair.get("anchors"))
+    if anchors:
+        times, _, _ = observations(video, pair, dict(ffmpeg=request.get("ffmpeg")))
+        ordered = list(contacts.values())
+        if (len(anchors) != 2 or [a["event_id"] for a in anchors] != [ordered[0]["event_id"], ordered[-1]["event_id"]]
+                or not 0 <= anchors[0]["frame"] < anchors[1]["frame"] < len(times)):
+            raise ValueError("首尾校准帧与同次录制不符")
+        origin = ordered[0]["start_ms"]
+        offset = times[anchors[0]["frame"]]
+        scale = (times[anchors[1]["frame"]] - offset) / (ordered[-1]["start_ms"] - origin)
     used = set()
     if not item["steps"] or len(case["steps"]) != len(item["steps"]):
         raise ValueError("手机候选步骤不完整")
@@ -52,12 +74,26 @@ def phone_source(root, path, pilot, binding):
         start, end = step["video_interval_ms"]
         location = f"{touch.name}#{','.join(ids)} / {video.name} @ {start}–{end} ms"
         if (not ids or len(set(ids)) != len(ids) or not set(ids) <= contacts.keys() or used.intersection(ids)
-                or not 0 <= start <= end <= pair["video"]["last_pts_ms"]
+                or step["input"] != "" or not 0 <= start <= end <= pair["video"]["last_pts_ms"]
                 or step["source"] != location or any(step[k] != entry[k] for k in ("action","source","expected","expected_sources"))):
             raise ValueError("候选引用的触点、时段或业务步骤与原件不符")
         used.update(ids)
+        expected_start = min(contacts[i]["start_ms"] for i in ids)
+        expected_end = max(contacts[i]["end_ms"] for i in ids)
+        if [start, end] != [round(offset + (stamp-origin)*scale) for stamp in (expected_start,expected_end)]:
+            raise ValueError("视频时段与原始触点的时间映射不符")
+        for event_id in ids:
+            check = checks.get(event_id)
+            contact = contacts[event_id]
+            point = contact["points"][0]
+            xy = [point["x"], point["y"]]
+            mapped = round(offset + (contact["start_ms"]-origin)*scale)
+            if (not check or check.get("passed") is not True or mapped != check["mapped_ms"]
+                    or xy != check["xy"] or abs(check["observed_ms"]-mapped) != check["error_ms"]
+                    or check["error_ms"] > 100 or not contains(check["bounds"], xy)
+                    or not contains(check["bounds"], check["observed_xy"])):
+                raise ValueError("独立触点核验未通过，请核对中段时差和落点")
         step["traces"] = list(evidence)
-        step["input"] = "，".join(case["data"][key] for key in entry["data_refs"])
     return dict(**item, path=path.relative_to(root).as_posix(), sha256=digest(path), evidence_sha256=evidence)
 
 
@@ -71,22 +107,33 @@ def compare(root, request):
     if (read(pc.parent / "computer.json")["pilot"] != pilot
             or computer["evidence_kind"] != pilot.get("evidence_kind", "live")):
         raise ValueError("电脑录制与当前试点不符")
+    annotations_path = pc.parent / "annotations.json"
+    notes = read(annotations_path) if annotations_path.exists() else {}
+    if notes:
+        computer["evidence_sha256"][annotations_path.relative_to(root).as_posix()] = digest(annotations_path)
     for i, step in enumerate(computer["steps"], 1):
         path = pc.parent / f"event-{i:04d}.json"
         if path.is_file():
             event = read(path)
             if step["input"] != (event["value"] if event["kind"] == "input" else ""):
                 raise ValueError("电脑步骤的输入与原事件不符")
-    finger = phone_source(root, phone, pilot, binding)
+            note = notes.get(str(i), {})
+            if (step["expected"] != note.get("expected", "").strip()
+                    or (note.get("action", "").strip() and step["action"] != note["action"].strip())):
+                raise ValueError("电脑候选与原事件的业务注释不符")
+    finger = phone_source(root, phone, pilot, binding, request)
     sources = dict(computer=computer, finger=finger)
     for source in sources.values():
         case = source["case"]
         if (case["title"] != pilot["goal"] or case["role"] != pilot["role"]
                 or case["preconditions"] != pilot["start_state"] or case["data"].get("试点数据") != pilot["data"]):
             raise ValueError("候选与绑定的核心业务、角色、数据或起点不符")
+        for step, entry in zip(source["steps"], case["steps"]):
+            step["business_data"] = {k:v for k,v in case["data"].items()
+                                     if k in entry["data_refs"] or (v and v in entry["action"])}
     rows = []
     for i, (a, b) in enumerate(zip_longest(computer["steps"], finger["steps"]), 1):
-        differences = [k for k in FIELDS if a is None or b is None or a[k] != b[k]]
+        differences = [k for k in (*FIELDS,"business_data") if a is None or b is None or a[k] != b[k]]
         rows.append(dict(step=i, computer=a, finger=b, differences=differences))
     return dict(sources=sources, rows=rows, pilot_sha256=binding)
 
@@ -136,6 +183,27 @@ def proof_path(root, key, version):
     return root / "comparisons" / f"{segment(key)}-v{version}.json"
 
 
+def apply_reviewed_data(report, revised, reason):
+    """Tie a new data choice to the same recorded actions and preserve both versions."""
+    source = report["case"]
+    if not present(reason) or questions(revised):
+        raise ValueError("请填写改用新版测试数据的理由并补全业务字段")
+    if (any(source[k] != revised[k] for k in ("title", "role", "preconditions", "source"))
+            or source["data"].keys() != revised["data"].keys()
+            or len(source["steps"]) != len(revised["steps"])):
+        raise ValueError("数据修订须保留原业务目标、来源和步骤")
+    replacements = {v: revised["data"][k] for k, v in source["data"].items() if revised["data"][k] != v}
+    if not replacements:
+        raise ValueError("业务动作或规则已有变化，请重新对照对应候选")
+    pattern = re.compile("|".join(re.escape(v) for v in sorted(replacements, key=len, reverse=True)))
+    for before, after in zip(source["steps"], revised["steps"]):
+        if (before["source"] != after["source"] or before["data_refs"] != after["data_refs"]
+                or any(after[k] != pattern.sub(lambda m: replacements[m.group()], before[k])
+                       for k in ("action","expected"))):
+            raise ValueError("数据修订须沿用已有步骤和规则，只能替换业务数据")
+    report.update(case=revised, revision_reason=reason)
+
+
 def begin(root, request):
     result = resolve_comparison(root, request)
     store = ReviewStore(root)
@@ -147,8 +215,10 @@ def begin(root, request):
             raise ValueError("此试点已固化，无法重新交接")
         latest = store.get(key)
         if latest["version"] > version:
+            if latest["state"] != "draft":
+                raise ValueError("请先对照新版草稿，再进行两次确认")
             if latest["case"] != result["case"]:
-                raise ValueError("最新业务修订与候选不符，请重新核对")
+                apply_reviewed_data(result, latest["case"], request.get("revision_reason"))
             version = latest["version"]
         else:
             if latest["case"] == result["case"]:
@@ -169,6 +239,9 @@ def publish(root, request):
     if type(version) is not int or version < 1:
         raise ValueError("版本须为正整数")
     branch = branch_path(request, key)
+    if (read(root / "pilot.json").get("evidence_kind") == "simulated"
+            and branch.is_relative_to(Path("D:/APP-UITest").resolve())):
+        raise ValueError("模拟试点请指定独立的 asset_root")
     store = ReviewStore(root)
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")  # Serialize competing releases and review changes for this pilot.
@@ -180,21 +253,35 @@ def publish(root, request):
         if ([c["stage"] for c in confirmations] != ["rules","full"]
                 or any(c["evidence_kind"] != kind for c in confirmations)):
             raise ValueError("规则和全文确认来源须与试点类型一致")
-        proof = read(proof_path(root, key, version))
-        candidates = {m + "_candidate": proof["sources"][m]["path"] for m in MODES}
-        checked = resolve_comparison(root, dict(**candidates, selected=proof["selected"], decisions=proof["decisions"]))
-        if checked != proof or checked["case"] != record["case"]:
-            raise ValueError("评审后候选、原件或业务内容已变更，请重新对照")
-        packet = dict(**proof, review_id=key, version=version, confirmations=confirmations)
         handoff = root / "handoff.json"
         old = read(handoff) if handoff.exists() else None
         if old:
             if old["review_id"] != key or old["publication"]["branch"] != str(branch):
                 raise ValueError("本试点已绑定另一个用例或分支")
             if old["version"] == version:
-                return read_active(root)["handoff"]
+                active = read_active(root)["handoff"]
+                # Historical packets remain usable without regenerating or upgrading their receipts.
+                if active["case"] != record["case"] or active.get("confirmations") != confirmations:
+                    raise ValueError("已有交接与双评审回执不符")
+                for source in active["sources"].values():
+                    files = {**source["evidence_sha256"], source["path"]: source["sha256"]}
+                    for relative, expected in files.items():
+                        path = (root / relative).resolve(strict=True)
+                        if not path.is_relative_to(root / "recordings") or digest(path) != expected:
+                            raise ValueError("已有交接的来源摘要不符")
+                return active
             if (root / "frozen").exists() or old["version"] > version:
                 raise ValueError("已固化或选定版本已过期")
+        proof = read(proof_path(root, key, version))
+        candidates = {m + "_candidate": proof["sources"][m]["path"] for m in MODES}
+        checked = resolve_comparison(root, dict(**candidates, selected=proof["selected"], decisions=proof["decisions"],
+                                                verify_existing="rechecked_alignment" in proof["sources"]["finger"],
+                                                ffmpeg=request.get("ffmpeg")))
+        if "revision_reason" in proof:
+            apply_reviewed_data(checked, record["case"], proof["revision_reason"])
+        if checked != proof or checked["case"] != record["case"]:
+            raise ValueError("评审后候选、原件或业务内容已变更，请重新对照")
+        packet = dict(**proof, review_id=key, version=version, confirmations=confirmations)
         return install(root, branch, packet, old)
 
 
@@ -212,30 +299,53 @@ def install(root, branch, packet, old):
         (path / ASSETS[2]).write_text(human, encoding="utf-8")
         manifest = dict(schema="app-uitest.release.v1", state="active", branch_id=branch.name, review_id=key,
                         version=version, pilot_sha256=packet["pilot_sha256"], case_sha256=case_digest(case),
+                        handoff_sha256=case_digest(packet),
                         files={name: digest(path / name) for name in ASSETS})
         write(path / "release.json", manifest)
         stamp = digest(path / "release.json")
         packet["publication"] = dict(branch=str(branch), manifest_sha256=stamp)
         # A retry can resume after either directory rename or before the final atomic pointer write.
-        if old:
-            history = branch.parent.parent / "history" / branch.name / ("v" + str(old["version"]))
-            if history.resolve() != history:
-                raise ValueError("历史目录不能跨目录重定向")
-            if not history.exists():
-                read_active(root)  # Never archive an already damaged or unrelated active release.
-                history.parent.mkdir(parents=True, exist_ok=True)
-                branch.rename(history)
-            if digest(history / "release.json") != old["publication"]["manifest_sha256"]:
-                raise ValueError("旧版本归档清单不匹配")
-            archived = dict(old, publication=dict(old["publication"], branch=str(history)))
-            write(history / "handoff.json", archived)
-        if branch.exists():
-            if (digest(branch / "release.json") != stamp
-                    or any(digest(branch / name) != manifest["files"][name] for name in ASSETS)):
-                raise ValueError("目标业务分支已包含其他内容")
-        else:
-            path.rename(branch)
-        write(root / "handoff.json", packet)
+        history = None
+        installed = False
+        try:
+            if old:
+                history = branch.parent.parent / "history" / branch.name / ("v" + str(old["version"]))
+                if history.resolve() != history:
+                    raise ValueError("历史目录不能跨目录重定向")
+                if not history.exists():
+                    read_active(root)  # Never archive a damaged release.
+                    history.parent.mkdir(parents=True, exist_ok=True)
+                    branch.rename(history)
+                original = history / "release-at-publication.json"
+                if not original.exists():
+                    if digest(history / "release.json") != old["publication"]["manifest_sha256"]:
+                        raise ValueError("旧版本归档清单不匹配")
+                    (history / "release.json").rename(original)
+                if digest(original) != old["publication"]["manifest_sha256"]:
+                    raise ValueError("历史版本指纹不符")
+                historical = dict(read(original), state="superseded", superseded_by=version)
+                write(history / "release.json", historical)
+                archived = dict(old, publication=dict(branch=str(history), manifest_sha256=digest(history / "release.json")))
+                write(history / "handoff.json", archived)
+            if branch.exists():
+                if (digest(branch / "release.json") != stamp
+                        or any(digest(branch / name) != manifest["files"][name] for name in ASSETS)):
+                    raise ValueError("目标业务分支已包含其他内容")
+            else:
+                path.rename(branch)
+            installed = True
+            write(root / "handoff.json", packet)
+        except OSError:
+            # Restore the prior state on an ordinary write failure. An abrupt process exit
+            # is recoverable by retry from the existing branch and checksummed history.
+            if installed:
+                branch.rename(Path(stage) / "uncommitted")
+            if history and history.exists() and not branch.exists():
+                original = history / "release-at-publication.json"
+                if original.exists():
+                    original.replace(history / "release.json")
+                history.rename(branch)
+            raise
     return packet
 
 

@@ -7,10 +7,13 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from .handoff import MODES, begin_review, compare, publish
+from .handoff import MODES, compare as compare_history
+from .handoff_entry import proof_path
+from .public import invoke
 from .review import ReviewStore
 
-LABEL = {"computer": "电脑操控", "finger": "手机手点", "action": "业务动作", "input": "关键输入", "expected": "预期"}
+LABEL = {"computer": "电脑操控", "finger": "手机手点", "action": "业务动作", "input": "实际输入",
+         "business_data": "引用或选中数据", "expected": "预期"}
 
 
 def mount(parent, root):
@@ -48,14 +51,33 @@ def mount(parent, root):
     final_row.pack(fill="x")
     finals = ttk.Combobox(final_row, state="readonly")
     finals.pack(side="left", fill="x", expand=True)
+    location = ttk.Frame(pane)
+    location.pack(fill="x")
+    business = tk.StringVar()
+    assets = tk.StringVar(value="D:/APP-UITest")
+    if (root / "pilot.json").exists():
+        if json.loads((root / "pilot.json").read_text("utf-8")).get("evidence_kind") == "simulated":
+            assets.set(str(root / "simulation-assets"))
+    ttk.Label(location, text="业务目录（项目组/产品/系统/模块/功能）").pack(side="left")
+    ttk.Entry(location, textvariable=business).pack(side="left", expand=True, fill="x")
+    ttk.Label(location, text="资产根目录").pack(side="left")
+    ttk.Entry(location, textvariable=assets).pack(side="left", expand=True, fill="x")
+    branch_id = tk.StringVar(value="main")
+    ttk.Label(location, text="业务分支").pack(side="left")
+    ttk.Entry(location, textvariable=branch_id, width=12).pack(side="left")
+    revision_reason = tk.StringVar()
+    ttk.Label(location, text="数据修订理由").pack(side="left")
+    ttk.Entry(location, textvariable=revision_reason).pack(side="left")
     ttk.Label(pane, textvariable=status).pack(anchor="w")
 
     def refresh():
         nonlocal final_records
         for mode, selector in selectors.items():
-            selector["values"] = sorted(p.parent.name for p in (root / "recordings").glob(mode + "-*/candidate.json"))
+            selector["values"] = sorted(p.relative_to(root / "recordings").as_posix()
+                                        for p in (root / "recordings").glob("*/candidate*.json")
+                                        if (p.parent.name.startswith("computer-")) == (mode == "computer"))
         final_records = [v for v in store.versions() if v["state"] == "final"
-                         and (root / "comparisons" / (v["id"] + ".json")).is_file()]
+                         and proof_path(root, v["id"], v["version"]).is_file()]
         finals["values"] = [f"{v['title']}　v{v['version']}　{v['id']}" for v in final_records]
         finals.set("")
         if (root / "handoff.json").is_file():
@@ -67,9 +89,24 @@ def mount(parent, root):
             raise ValueError("请各选一份录制候选")
         return [root / "recordings" / selectors[mode].get() for mode in MODES]
 
+    def call(action, **params):
+        response = invoke("app-handoff", dict(root=str(root), action=action, **params))
+        if response["status"] != "returned":
+            raise ValueError(response["reason"])
+        return response["result"]
+
+    def candidates():
+        return {mode + "_candidate": str(path) for mode, path in zip(MODES, paths())}
+
+    def comparisons():
+        pc, phone = paths()
+        if (phone.parent / "recording.json").is_file():
+            return compare_history(root, pc.parent, phone.parent)
+        return call("compare", **candidates())
+
     def show():
         nonlocal report
-        report = compare(root, *paths())
+        report = comparisons()
         lines, traces, notes = [], [], {}
         for row in report["rows"]:
             fields = "、".join(LABEL[k] for k in row["differences"]) or "无"
@@ -82,6 +119,8 @@ def mount(parent, root):
                     lines.append(LABEL[mode] + "：无对应步骤")
                     continue
                 lines.append(f"{LABEL[mode]}　{step['action']}　输入：{step['input']}　预期：{step['expected']}")
+                if "business_data" in step:
+                    lines.append("引用或选中数据：" + "，".join(f"{k}={v}" for k,v in step["business_data"].items()))
                 lines.append(f"来源：{step['source']}　{step['gap'] or ''}")
                 traces.extend(step["traces"])
             lines.append("")
@@ -95,28 +134,32 @@ def mount(parent, root):
         decisions.insert("1.0", json.dumps(notes, ensure_ascii=False, indent=2))
 
     def create():
-        if report is None or report != compare(root, *paths()):
+        if report is None or report != comparisons():
             raise ValueError("请先逐项对照当前候选")
         if selected.current() < 0:
             raise ValueError("请选择采用哪份候选")
         notes = json.loads(decisions.get("1.0", "end"))
         if not isinstance(notes, dict):
             raise ValueError("请按步骤编号填写差异裁决")
-        record = begin_review(root, *paths(), MODES[selected.current()], notes)
+        if "touch" not in report["sources"]["finger"]:
+            raise ValueError("旧版画面录制可查阅。新交接需要手机视频及触点原件")
+        record = call("begin_review", **candidates(), selected=MODES[selected.current()], decisions=notes,
+                      revision_reason=revision_reason.get())
         status.set(f"请到「规则与全文评审」刷新并打开 {record['id']}　v{record['version']}")
 
     def send():
         if finals.current() < 0:
             raise ValueError("请刷新并选择完成两次评审的对照版本")
         rec = final_records[finals.current()]
-        publish(root, rec["id"], rec["version"])
+        call("publish", id=rec["id"], version=rec["version"], asset_root=assets.get(),
+             branch=business.get().split("/"), branch_id=branch_id.get())
         refresh()
 
     def open_source():
         if not trace.get():
             raise ValueError("请先选择录制现场")
         path = (root / trace.get()).resolve()
-        if not path.is_relative_to(root / "recordings") or path.suffix not in {".json", ".png"}:
+        if not path.is_relative_to(root / "recordings") or path.suffix not in {".json", ".png", ".mp4"}:
             raise ValueError("现场来源无效")
         os.startfile(path)
 
@@ -133,5 +176,6 @@ def mount(parent, root):
     button(trace_row, "打开录制现场", open_source)
     button(review_row, "将选定候选送评", create)
     button(final_row, "交接唯一定稿", send)
+    button(final_row, "打开同版中文用例", lambda: os.startfile(Path(call("open")["branch"]) / "human/human-view.md"))
     refresh()
     return pane

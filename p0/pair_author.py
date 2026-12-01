@@ -132,6 +132,11 @@ def transcribe(request):
     items, paths = [], []
     for n, (goal, group, rule_ref) in enumerate(groups, 1):
         item = candidate(pair, video, touch, group, goal, rule_ref)
+        item["alignment"] = dict(verified=result["verified"], method=result["observation_method"],
+                                 checks=[checks[event] for action in group for event in action["event_ids"]
+                                         if event in checks])
+        if request.get("anchors"):
+            item["alignment_anchors"] = request["anchors"]  # Replay the same frame-to-device clock mapping at handoff.
         target = dest / ("candidate.json" if len(groups) == 1 else f"candidate-{n:02d}.json")
         if goal.get("previous_output"):
             start = item["case"]["preconditions"] or "起点待澄清"

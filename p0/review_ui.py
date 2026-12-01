@@ -4,6 +4,7 @@ import sqlite3
 import tkinter as tk
 from tkinter import messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
+from pathlib import Path
 
 from .review import ReviewStore, questions
 
@@ -87,9 +88,18 @@ def mount(parent, root):
         view.insert("1.0", render_review(case, full))
         view.configure(state="disabled")
 
+        pilot_path = Path(root) / "pilot.json"
+        pilot = json.loads(pilot_path.read_text("utf-8")) if pilot_path.exists() else {}
+        kind = "simulated" if pilot.get("evidence_kind") == "simulated" else "human"
+        reviewer = tk.StringVar(value="工作台评审人")
+        ttk.Label(dialog, text="确认来源：" + ("模拟" if kind == "simulated" else "人工") + "　确认人").pack()
+        ttk.Entry(dialog, textvariable=reviewer).pack()
+
         def confirm():
-            action = store.finalize if full else store.confirm_rules
-            result = action(record["id"], record["version"])
+            from .author_entry import run
+            result = run(dict(root=str(root), id=record["id"], version=record["version"],
+                              action="confirm_full" if full else "confirm_rules",
+                              reviewer=reviewer.get(), evidence_kind=kind))
             dialog.destroy()
             display(result)
 
