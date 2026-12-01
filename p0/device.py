@@ -32,10 +32,7 @@ def apk_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def save_pilot(root, pilot, *, evidence_kind="live"):
-    root = Path(root)
-    if (root / "pilot.json").exists() and load_pilot(root).get("evidence_kind", "live") != evidence_kind:
-        raise ValueError("模拟与真机试点请使用各自的目录")
+def pilot_record(pilot, evidence_kind):
     record = {}
     for key in FIELDS:
         value = pilot.get(key, "")
@@ -62,7 +59,16 @@ def save_pilot(root, pilot, *, evidence_kind="live"):
                     or any(not isinstance(v, str) for v in goal.values())):
                 raise ValueError("目标需给出名称和终点控件，预期或前置产出可留待澄清")
         record["goals"] = goals
-    root = Path(root)
+    return record
+
+
+def save_pilot(root, pilot, *, evidence_kind="live"):
+    record = pilot_record(pilot, evidence_kind)
+    persist_binding(Path(root), record)
+    return record
+
+
+def persist_binding(root, record):
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=root, delete=False, mode="w", encoding="utf-8") as file:
         name = file.name
@@ -73,10 +79,13 @@ def save_pilot(root, pilot, *, evidence_kind="live"):
             Path(name).unlink(missing_ok=True)
             raise
     try:
-        os.replace(name, root / "pilot.json")
+        try:
+            os.link(name, root / "pilot.json")  # Publish a complete binding without replacing a competing pilot.
+        except FileExistsError:
+            if load_pilot(root) != record:
+                raise ValueError("该目录已绑定另一试点，请为不同绑定使用新目录")
     finally:
         Path(name).unlink(missing_ok=True)
-    return record
 
 
 def load_pilot(root):

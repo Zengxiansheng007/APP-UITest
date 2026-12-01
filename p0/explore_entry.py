@@ -93,7 +93,7 @@ def published_expected(release, step):
 
 def begin(request, root, release):
     packet = release["handoff"]
-    preparation = prepare_entry.run({**request, "action": "recheck"})
+    preparation = prepare_entry.check({**request, "action": "recheck"})
     if preparation["status"] != "ready":
         return dict(status="blocked", route="app-prepare", differences=preparation["differences"])
     case = packet["case"]
@@ -114,7 +114,7 @@ def begin(request, root, release):
     folder = root / "explorations" / uuid4().hex
     folder.mkdir(parents=True)
     trace = dict(status="running", formal=True, evidence_kind=preparation["evidence_kind"],
-                 session=session, pilot=preparation["pilot"], start=preparation["observation"],
+                 session=session, pilot=preparation["pilot"], start=prepare_entry.capture_start(preparation["observation"], folder),
                  plans=plans, steps=[], calls=[], model_enabled=False,
                  manifest_sha256=packet["publication"]["manifest_sha256"],
                  review=dict(id=packet["review_id"], version=packet["version"], state="final", case=case))
@@ -196,17 +196,28 @@ def advance(folder, trace, value):
             step.setdefault("attempts", []).append(dict(plan=plan, result=dict(result)))
             source(trace, "after")
             return
-        request = dict(root=str(folder.parent.parent), attempt=folder.name, kind="exploration",
-                       review_id=trace["review"]["id"], version=trace["review"]["version"], step=step["index"])
+        trace.update(phase="verify", status="pending", route="recheck")
         save_json(folder / "report.json", trace)
+        verify_receipt(folder, trace)
+
+
+def verify_receipt(folder, trace):
+    step = active_step(trace)
+    plan, result = step["plan"], step["result"]
+    request = dict(root=str(folder.parent.parent), attempt=folder.name, kind="exploration",
+                   review_id=trace["review"]["id"], version=trace["review"]["version"], step=step["index"])
+    try:
         verdict = verify_entry.run(request)
-        trace["verification"] = verdict
-        status = plan["on_timeout"] if verdict["status"] == "failed" else verdict["status"]
-        result.update(status=status, reason=verdict["reason"])
-        trace.update(status=status, route=None if status == "passed" else "observe")
-        if status == "passed" and len(trace["steps"]) < len(trace["plans"]):
-            trace["status"] = "running"
-            start_step(trace)
+    except (OSError, RuntimeError, ValueError) as exc:
+        result.update(status="pending", reason=str(exc))
+        return
+    trace["verification"] = verdict
+    status = plan["on_timeout"] if verdict["status"] == "failed" else verdict["status"]
+    result.update(status=status, reason=verdict["reason"])
+    trace.update(phase="verified", status=status, route=None if status == "passed" else "observe")
+    if status == "passed" and len(trace["steps"]) < len(trace["plans"]):
+        trace["status"] = "running"
+        start_step(trace)
 
 
 def run(request: dict) -> dict:
@@ -265,6 +276,9 @@ def run(request: dict) -> dict:
                 save_json(folder / "report.json", trace)
                 return dict(proposal=trace["proposal"], report=str(folder / "report.json"))
             if action == "recheck":
+                if trace["phase"] == "verify":
+                    verify_receipt(folder, trace)
+                    return persist(folder, trace)
                 if trace["status"] != "pending" or result["action_state"] not in ("sent", "observed", "not-sent"):
                     raise ValueError("请恢复起点或继续当前工具调用")
                 step.setdefault("attempts", []).append(dict(plan=step["plan"], result=dict(result)))
