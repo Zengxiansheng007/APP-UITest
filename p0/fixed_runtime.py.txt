@@ -104,6 +104,11 @@ def execute(confirmed=False, override=None):
         for index, plan in enumerate(plans, 1):
             reviewed = REVIEW["case"]["steps"][index - 1]
             result = run_step(device, plan, output)
+            if (positive_report and index == number and result.get("read_object")
+                    and result["actual"] == original_expected):
+                result.update(observation_status=result["status"], status="failed",
+                              reason="独立读值与原预期一致，与本次对照的错误预期不符")
+                report["control_outcome"] = "detected"
             report["steps"].append(dict(index=index, reviewed=reviewed, plan=plan, result=result))
             if result["status"] != "passed":
                 report.update(status=result["status"], failed_step=index, reason=result["reason"])
@@ -116,12 +121,8 @@ def execute(confirmed=False, override=None):
     if positive_report:
         if report["status"] == "passed":
             report["control_outcome"] = "unexpected-pass"
-        elif report["status"] == "failed":
+        elif report["status"] == "failed" and report["control_outcome"] != "detected":
             report["control_outcome"] = "different-failure"
-        if (report["failed_step"] == number and result.get("read_object")
-                and result["actual"] == original_expected):
-            report["status"] = "failed"
-            report["control_outcome"] = "detected"
     report["finished"] = datetime.now(timezone.utc).isoformat()
     save()
     return path
