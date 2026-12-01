@@ -1,4 +1,6 @@
 """Resolve a released APP branch without reading the author's draft database."""
+from contextlib import closing, contextmanager
+import sqlite3
 import hashlib
 import json
 from pathlib import Path
@@ -52,3 +54,12 @@ def read_active(root):
 def case_digest(case):
     payload = json.dumps(case, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+@contextmanager
+def publication_lock(root):
+    """Serialize branch changes and script creation independently of author drafts."""
+    with closing(sqlite3.connect(Path(root) / "publication-lock.sqlite3", timeout=30)) as db:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            yield

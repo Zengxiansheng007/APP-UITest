@@ -9,7 +9,9 @@ import runpy
 from tempfile import TemporaryDirectory
 
 from . import device, explore
-from .review import ReviewStore
+from .publication import ASSETS, publication_lock, read_active
+from .explore_entry import published_expected
+from . import verify_entry
 
 
 def sha(path):
@@ -26,15 +28,14 @@ def inspect_trace(root, exploration_path):
     if path.name != "report.json" or path.parent.parent != (root / "explorations").resolve():
         raise ValueError("请选择当前试点的探索报告")
     trace = load(path)
-    handoff = load(root / "handoff.json")
+    release = read_active(root)
+    handoff = release["handoff"]
     pilot = load(root / "pilot.json")
-    key, version = handoff["review_id"], handoff["version"]
-    store = ReviewStore(root)
-    review = store.get_final(key, version)
-    if (trace.get("formal") is not True or trace.get("status") != "passed"
-            or trace["review"] != review or store.get(key) != review
-            or review["case"] != handoff["case"] or pilot != trace["pilot"]
-            or sha(root / "pilot.json") != handoff["pilot_sha256"]):
+    review = dict(id=handoff["review_id"], version=handoff["version"], state="final", case=handoff["case"])
+    if (pilot.get("evidence_kind") not in ("simulated", "live") or trace.get("formal") is not True or trace.get("status") != "passed"
+            or trace["review"] != review or pilot != trace["pilot"]
+            or trace.get("manifest_sha256") != handoff["publication"]["manifest_sha256"]
+            or trace.get("evidence_kind") != pilot["evidence_kind"]):
         raise ValueError("请回准备或探索环节：定稿、试点绑定或探索状态不符")
     steps = trace["steps"]
     case = review["case"]
@@ -45,6 +46,11 @@ def inspect_trace(root, exploration_path):
     for number, (step, reviewed) in enumerate(zip(steps, case["steps"]), 1):
         plan, result = step["plan"], step["result"]
         explore.validate(plan)
+        verdict = verify_entry.run(dict(root=str(root), kind="exploration", attempt=path.parent.name,
+                                        step=number, review_id=review["id"], version=review["version"]))
+        if (verdict["status"] != "passed" or plan["expected"] != published_expected(release, release["source"]["steps"][number - 1])
+                or result.get("action_state") not in ("sent", "observed")):
+            raise ValueError(f"第 {number} 步原件、动作或发布预期未核实")
         if (step["index"] != number or step["reviewed"] != reviewed
                 or result["status"] != "passed" or result["expected"] != plan["expected"]
                 or result["actual"] != plan["expected"] or result["before"] == result["evidence"]):
@@ -56,20 +62,25 @@ def inspect_trace(root, exploration_path):
             if file.parent != path.parent or file.suffix != ".xml":
                 raise ValueError("现场文件不属于本次探索")
             raw = file.read_bytes()
+            if result.get("artifact_sha256", {}).get(field) != sha(file):
+                raise ValueError(f"第 {number} 步缺少原件摘要或材料已变更")
             node = explore.locate(raw, plan[selector], pilot["package"])
             if node != result[obj] or (field == "evidence" and
                     (node.get("password") == "true" or node.get(plan["attribute"]) != result["actual"])):
                 raise ValueError(f"第 {number} 步控件或实际值与原始现场不符")
             bound[file.relative_to(root).as_posix()] = hashlib.sha256(raw).hexdigest()
+    branch = Path(release["branch"])
+    for name in ("release.json", *ASSETS):
+        bound[str(branch / name)] = sha(branch / name)
     return trace, bound
 
 
-def render_script(trace, bindings, path):
+def render_script(trace, bindings, path, root):
     # Copy only the deterministic driver and assertion operations, pinned at authoring time.
     constants = dict(FIELDS=device.FIELDS, IDENTITY=explore.IDENTITY, READABLE=explore.READABLE,
-                     BINDINGS=bindings, EXPLORATION=path, PILOT=trace["pilot"], REVIEW=trace["review"])
+                     ROOT=str(root), BINDINGS=bindings, EXPLORATION=path, PILOT=trace["pilot"], REVIEW=trace["review"])
     source = ['"""Frozen Android P0. Run this file with --confirm-start after restoring the pilot."""',
-              "import argparse, hashlib, json, math, os, re, shlex, sqlite3, subprocess, time",
+              "import argparse, hashlib, json, math, os, re, shlex, subprocess, time, struct, zlib",
               "from datetime import datetime, timezone", "from pathlib import Path",
               "from uuid import uuid4", "import uuid", "import xml.etree.ElementTree as ET"]
     source += [f"{name} = {pformat(value, width=96)}" for name, value in constants.items()]
@@ -77,6 +88,10 @@ def render_script(trace, bindings, path):
         device.encode_input_text, device.apk_digest, device.validate_package, device.adb, device.list_devices,
         device.check_start, device.observe, explore.ObservationGap, explore.AndroidDevice,
         explore.validate, explore.locate, explore.run_step)]
+    if trace["evidence_kind"] == "simulated":
+        from examples import replay_device
+        source += [f"{name} = {getattr(replay_device, name)!r}" for name in ("PACKAGE", "BASE_APK", "ORDER", "ROW_BOUNDS")]
+        source += [inspect.getsource(replay_device.screenshot), inspect.getsource(replay_device.SimulatedAdb)]
     source.append("def fixed_steps():")
     for step in trace["steps"]:
         source.append(f"    # Reviewed step {step['index']}")
@@ -87,8 +102,7 @@ def render_script(trace, bindings, path):
 
 def freeze(root, exploration_path, approvals, *, reviewed_bindings=None):
     root = Path(root).resolve()
-    with ReviewStore(root).connection() as db:
-        db.execute("BEGIN IMMEDIATE")
+    with publication_lock(root):
         return _freeze(root, exploration_path, approvals, reviewed_bindings)
 
 
@@ -99,15 +113,16 @@ def _freeze(root, exploration_path, approvals, reviewed_bindings):
     if (not isinstance(approvals, list) or len(approvals) != len(trace["steps"])
             or any(not isinstance(note, str) or not note.strip() for note in approvals)):
         raise ValueError("请逐步复核业务规则、定位、动作、等待、断言及实际值并写下依据")
-    target = root / "frozen"
-    if target.exists():
+    branch = Path(read_active(root)["branch"])
+    target = branch / "tests/frozen"
+    if target.exists() or (root / "frozen").exists():
         raise ValueError("本试点已固化，请复用现有脚本")
     exploration = Path(exploration_path).resolve().relative_to(root).as_posix()
-    with TemporaryDirectory(dir=root) as tmp:
+    with TemporaryDirectory(dir=target.parent) as tmp:
         folder = Path(tmp) / "frozen"
         folder.mkdir()
         script = folder / "fixed.py"
-        script.write_text(render_script(trace, bound, exploration), encoding="utf-8")
+        script.write_text(render_script(trace, bound, exploration, root), encoding="utf-8")
         compile(script.read_bytes(), str(script), "exec")
         manifest = dict(script_sha256=sha(script), exploration=exploration, bindings=bound,
                         review_id=trace["review"]["id"], version=trace["review"]["version"],
@@ -119,10 +134,12 @@ def _freeze(root, exploration_path, approvals, reviewed_bindings):
 
 
 def replay(root, confirmed=False, override=None):
-    script = Path(root).resolve() / "frozen/fixed.py"
+    script = Path(read_active(root)["branch"]) / "tests/frozen/fixed.py"
     if sha(script) != load(script.with_name("manifest.json"))["script_sha256"]:
         raise ValueError("固化脚本摘要不符，请检查文件")
     runtime = runpy.run_path(str(script))
+    if Path(runtime["ROOT"]) != Path(root).resolve():
+        raise ValueError("脚本属于其他试点")
     return runtime["execute"](confirmed, override)
 
 

@@ -8,6 +8,7 @@ from unittest.mock import patch
 from p0.exploration import Exploration
 from p0.replay import freeze, replay
 from p0.review import ReviewStore
+from p0.handoff_entry import install
 from test_explore import CapturedDevice, draft_plan
 
 
@@ -18,12 +19,12 @@ class ReplayTest(unittest.TestCase):
         self.root = Path(tmp.name)
         apk = self.root / "test.apk"
         apk.write_bytes(b"test fixture")
-        pilot = dict(serial="s", package="test.app", role="reviewer", data="QW2026",
+        pilot = dict(evidence_kind="live", serial="s", package="test.app", role="reviewer", data="QW2026",
                      start_state="draft", version="1", activity="Main", start_text="Chat",
                      apk=str(apk), apk_sha256=hashlib.sha256(apk.read_bytes()).hexdigest())
         (self.root / "pilot.json").write_text(json.dumps(pilot))
         case = dict(title="draft", role="reviewer", data={"id": "QW2026"}, preconditions="draft",
-                    source="fixture", steps=[dict(action="tap draft", expected="Draft displays QW2026",
+                    source="fixture", steps=[dict(action="tap draft", expected="QW2026",
                                                   data_refs=["id"], source="fixture")])
         reviews = ReviewStore(self.root)
         key = reviews.create(case)
@@ -31,7 +32,7 @@ class ReplayTest(unittest.TestCase):
         reviews.finalize(key, 1)
         handoff = dict(review_id=key, version=1, case=case,
                        pilot_sha256=hashlib.sha256((self.root / "pilot.json").read_bytes()).hexdigest())
-        (self.root / "handoff.json").write_text(json.dumps(handoff))
+        install(self.root, self.root / "publication", handoff, None)
         session = Exploration(self.root)
         session.select(key, 1)
         with patch("p0.exploration.observe", return_value=dict(pilot, texts=["Chat"])):
@@ -39,6 +40,13 @@ class ReplayTest(unittest.TestCase):
         session.device = CapturedDevice(["before", "QW2026"])
         session.step(dict(draft_plan(), on_timeout="pending"))
         self.trace = session.report_path
+        trace = json.loads(self.trace.read_bytes())
+        trace.update(manifest_sha256=handoff["publication"]["manifest_sha256"], evidence_kind="live")
+        for step in trace["steps"]:
+            result = step["result"]
+            result["artifact_sha256"] = {field: hashlib.sha256((self.trace.parent / result[field]).read_bytes()).hexdigest()
+                                         for field in ("before", "evidence")}
+        self.trace.write_text(json.dumps(trace), encoding="utf-8")
         self.note = ["Draft text matches the identifier after tapping the field."]
 
     def test_freeze_requires_original_evidence_and_engineering_review(self):

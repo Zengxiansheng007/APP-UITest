@@ -1,4 +1,4 @@
-from contextlib import closing
+
 
 
 def positive_reference(root, digest, plans):
@@ -47,7 +47,7 @@ def execute(confirmed=False, override=None):
     if confirmed is not True:
         raise ValueError("请恢复约定起点并核对账号、角色和数据")
     script = Path(__file__).resolve()
-    root = script.parent.parent
+    root = Path(ROOT)
     manifest = json.loads(script.with_name("manifest.json").read_text(encoding="utf-8"))
     digest = apk_digest(script)
     if digest != manifest["script_sha256"]:
@@ -55,12 +55,6 @@ def execute(confirmed=False, override=None):
     for relative, expected_digest in BINDINGS.items():
         if apk_digest(root / relative) != expected_digest:
             raise ValueError(f"绑定材料已变化：{relative}")
-    uri = (root / "reviews.sqlite3").as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
-        row = db.execute("SELECT version,state,payload FROM reviews WHERE id=? ORDER BY version DESC LIMIT 1",
-                         (REVIEW["id"],)).fetchone()
-    if not row or (row[0], row[1], json.loads(row[2])) != (REVIEW["version"], "final", REVIEW["case"]):
-        raise ValueError("定稿已变更，请返回评审")
     plans = list(fixed_steps())
     positive_report = None
     if override is not None:
@@ -93,17 +87,20 @@ def execute(confirmed=False, override=None):
     try:
         if apk_digest(PILOT["apk"]) != PILOT["apk_sha256"]:
             raise ValueError("本地 APK 与试点绑定不符")
-        start = observe(PILOT)
+        transport = SimulatedAdb() if PILOT["evidence_kind"] == "simulated" else adb
+        start = observe(PILOT, transport=transport)
         image = start.pop("screenshot")
         (output / "start.png").write_bytes(image)
         report["start"] = dict(start, screenshot="start.png")
         differences = check_start(PILOT, start)
         if differences:
             raise ValueError("；".join(differences))
-        device = AndroidDevice(PILOT)
+        device = AndroidDevice(PILOT, transport=transport)
         for index, plan in enumerate(plans, 1):
             reviewed = REVIEW["case"]["steps"][index - 1]
             result = run_step(device, plan, output)
+            result["artifact_sha256"] = {key: apk_digest(output / result[key]) for key in ("before", "evidence")
+                                         if result.get(key)}
             if (positive_report and index == number and result.get("read_object")
                     and result["actual"] == original_expected):
                 result.update(observation_status=result["status"], status="failed",
