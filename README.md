@@ -1,6 +1,6 @@
 # Android P0 真机工作台
 
-从一个 APK 和一台 Android 真机开始，两种录制各地产生一份中文候选，经业务规则和全文评审交接一条定稿。手写用例也可单独参加这两次评审。
+从一个 APK 和一台 Android 真机开始，两种录制分别产生一份中文候选，经业务规则和全文评审交接一条定稿。手写用例也可单独参加这两次评审。
 
 ## 启动
 
@@ -20,3 +20,9 @@ python -m unittest discover -s tests -v
 ```
 
 本项目代码使用 [MIT 许可证](LICENSE)。Python、Tcl/Tk、Android Platform-Tools、可选的 MCP 驱动及被测 APK 均由各自发布方提供。可在 IDE 中以模块 p0 启动调试，在设备观测、目标定位和当前值比较处设置断点。
+
+## 连接探索 Agent
+
+在工作台“真机探索”选定已交接的用例和版本。在支持 stdio 的 MCP 客户端将命令设为运行本项目的 Python，参数设为 `-m p0.explore_mcp --root <试点绝对目录>`，工作目录设为仓库根目录。先调用 context 核对版本与数据，确认现场后调用 prepare，再用 observe 读取本步页面。run_step 接收该步动作、定位、读值属性、预期与超时规则。定位到多个控件时重新观察。
+
+需要厂商建议时，工作台使用 P0_MODEL_ENDPOINT、P0_MODEL_NAME 和进程内的 P0_MODEL_KEY。使用本次实际授权的完整厂商地址、模型和输入。模型建议只能帮助决定下一步去哪里观察。固定脚本直接通过设备读取业务值。
