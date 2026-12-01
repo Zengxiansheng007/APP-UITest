@@ -1,4 +1,3 @@
-import base64
 import hashlib
 import io
 import json
@@ -10,15 +9,46 @@ from unittest.mock import patch
 
 from examples.explore_simulation import drive, make_trial
 from examples.prepare_simulation import make_request
+from examples.replay_device import screenshot
 from p0.__main__ import main
 from p0 import device
 from p0.public import invoke
 
 
-PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=")
+PNG = screenshot(False)
 
 
 class ExploreRecovery(unittest.TestCase):
+    def test_corrupt_or_truncated_capture_fails_before_binding(self):
+        from struct import pack
+        import zlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = make_request(root)
+            at = PNG.index(b"IDAT")
+            bad_crc = bytearray(PNG)
+            bad_crc[at+5] ^= 1
+            short_pixels = zlib.compress(b"\0")
+            short_chunk = pack(">I", len(short_pixels)) + b"IDAT" + short_pixels
+            short_chunk += pack(">I", zlib.crc32(b"IDAT" + short_pixels))
+            for corrupted in (bytes(bad_crc), PNG[:-3], PNG[:at-4]+short_chunk+PNG[-12:]):
+                with self.subTest(size=len(corrupted)):
+                    request["observation"]["screenshot"] = corrupted
+                    result = invoke("app-prepare", request)
+                    self.assertEqual(result["status"], "invalid")
+                    self.assertIn("PNG", result["reason"])
+                    self.assertFalse((root / "pilot.json").exists())
+                    self.assertFalse(list(root.rglob("start.png")))
+            def broken_transport(*args):
+                if args[-3:] == ("exec-out", "screencap", "-p"):
+                    return PNG[:-3]
+                return self.transport(*args)
+            with patch("p0.device.adb", broken_transport):
+                observed = invoke("app-prepare", dict(request, evidence_kind="live"))
+            self.assertEqual(observed["status"], "invalid")
+            self.assertIn("PNG", observed["reason"])
+            self.assertFalse(list(root.rglob("start.png")))
+
     @staticmethod
     def transport(*args):
         if args == ("devices",):
