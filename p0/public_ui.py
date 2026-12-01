@@ -6,12 +6,13 @@ from tkinter import filedialog, ttk
 from .public import catalog, invoke
 
 
-def mount(parent, root):
+def mount(parent, root, choices=None):
     form = ttk.Frame(parent, padding=10)
     form.pack(fill="both", expand=True)
     ttk.Label(form, text="选择入口并打开请求文件，可在运行前核对试点目录和参数。").pack(anchor="w")
-    name = tk.StringVar(value="app-prepare")
-    ttk.Combobox(form, state="readonly", textvariable=name, values=list(catalog()["entries"])).pack(anchor="w")
+    available = choices or list(catalog()["entries"])
+    name = tk.StringVar(value=available[0])
+    ttk.Combobox(form, state="readonly", textvariable=name, values=available).pack(anchor="w")
     editor = tk.Text(form, height=10)
     editor.pack(fill="x")
     editor.insert("1.0", json.dumps({"root": str(root)}, ensure_ascii=False, indent=2))
@@ -40,3 +41,4 @@ def mount(parent, root):
     ttk.Button(buttons, text="打开请求文件", command=open_request).pack(side="left")
     ttk.Button(buttons, text="执行所选入口", command=submit).pack(side="left")
     result.pack(fill="both", expand=True)
+    return form

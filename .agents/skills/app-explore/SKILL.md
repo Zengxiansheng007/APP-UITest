@@ -22,4 +22,3 @@ description: Use when Codex must explore a released Android P0 case through Appi
 ## Safety
 
 真机与厂商调用按目标设备、数据与厂商授权范围执行。仅验证模拟流程时使用 simulated 试点与模拟回执。复核定稿发生变化时返回两次评审。
-

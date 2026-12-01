@@ -48,18 +48,18 @@ class FingerCapture(TestCase):
         self.addCleanup(app.destroy)
         app.withdraw()
         panel = mount(app, self.root)
-        click(panel, "开始手机手点录制")
-        click(panel, "结束并保存")
-        entry = next(w for w in descendants(panel) if isinstance(w, ttk.Entry))
+        path = stop(start(self.root))
+        with patch("p0.finger_ui.filedialog.askopenfilename", return_value=str(path / "recording.json")):
+            click(panel, "打开历史画面录制")
+        entry = [w for w in descendants(panel) if isinstance(w, ttk.Entry)][1]
         entry.insert(0, "打开详情")
         click(panel, "添加步骤")
-        path = next((self.root / "recordings").iterdir())
         candidate = json.loads((path / "candidate.json").read_text(encoding="utf-8"))
         self.assertTrue(candidate["steps"][0]["gap"])
         self.assertIn("补录", candidate["questions"][0])
         self.assertIn("待澄清", candidate["questions"][1])
         with patch("p0.finger_ui.filedialog.askopenfilename", return_value=str(path / "recording.json")):
-            click(panel, "打开手指录制")
+            click(panel, "打开历史画面录制")
         entries = [widget for widget in descendants(panel) if isinstance(widget, tk.Listbox)]
         self.assertIn("打开详情", entries[1].get(0))
         self.assertIn("补录", entries[1].get(0))

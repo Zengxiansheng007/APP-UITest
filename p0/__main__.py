@@ -14,7 +14,7 @@ TABS = [
     ("手机手点", "finger_ui"),
     ("规则与全文评审", "review_ui"),
     ("候选对照与交接", "handoff_ui"),
-    ("真机探索", "explore_ui"),
+    ("Appium 探索", "app-explore"),
     ("脚本与回放", "replay_ui"),
 ]
 
@@ -27,7 +27,11 @@ def build(window, root):
     for label, module in TABS:
         panel = ttk.Frame(notebook)
         notebook.add(panel, text=label)
-        import_module(f"p0.{module}").mount(panel, root)
+        if module == "app-explore":
+            from .public_ui import mount
+            mount(panel, root, ["app-explore", "app-evidence", "app-verify", "app-report"])
+        else:
+            import_module(f"p0.{module}").mount(panel, root)
     return notebook
 
 

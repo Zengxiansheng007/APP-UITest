@@ -28,7 +28,12 @@ class AndroidCapture:
         return adb("-s", self.serial, "shell", *args, timeout=6).decode("utf-8", "replace").strip()
 
     def clock(self):
-        return round(float(self.shell("cat", "/proc/uptime").split()[0])*1000)
+        # PowerManager formats this field against SystemClock.uptimeMillis(), the getevent clock domain.
+        sample = self.shell("dumpsys", "power")
+        match = re.search(r"\bmLastWakeTime=(\d+) \((?:(\d+) ms ago|now)\)", sample)
+        if not match:
+            raise ValueError("无法核实与触点同域的设备单调时钟")
+        return int(match[1]) + int(match[2] or 0)
 
     def geometry(self):
         viewports = [line for line in self.shell("dumpsys", "input").splitlines()
@@ -39,13 +44,14 @@ class AndroidCapture:
             frame = re.search(r"logicalFrame=\[\s*0,\s*0,\s*(\d+),\s*(\d+)\]", line)
             if not frame:
                 frame = re.search(r"logicalFrame=Rect\(0,\s*0\s*-\s*(\d+),\s*(\d+)\)", line)
-            if orientation and frame and "displayId=0" in line:
+            if (orientation and int(orientation[1]) in range(4) and frame and min(map(int, frame.groups())) > 0
+                    and re.search(r"\bdisplayId=0\b", line)):
                 return int(orientation[1]), list(map(int, frame.groups()))
         raise ValueError("无法核实设备默认显示方向及有效画面")
 
     def spawn(self, name, command, output):
         pidfile = self.remote + "." + name + ".pid"
-        script = "echo $$ > " + pidfile + "; exec " + command
+        script = f"export P0_CAPTURE_ID={self.video.stem}; echo $$ > {pidfile} && exec {command}"
         stream = output.open("wb")
         self.streams.append(stream)
         error = (output.parent / (name + ".stderr")).open("wb")
@@ -61,17 +67,24 @@ class AndroidCapture:
             return None
         command = self.shell(f"cat /proc/{value}/cmdline 2>/dev/null || true").replace("\x00", " ")
         signature = self.node if name == "getevent" else self.remote + ".mp4"
-        return value if command.startswith(name + " ") and signature in command.split() else None
+        if not command.startswith(name + " ") or signature not in command.split():
+            return None
+        # A reused PID can belong to another recording of the same input device.
+        owner = self.shell(f"tr '\\000' '\\n' < /proc/{value}/environ 2>/dev/null | "
+                           f"grep -Fx P0_CAPTURE_ID={self.video.stem} || true")
+        return value if owner == "P0_CAPTURE_ID=" + self.video.stem else None
 
     def start(self, pair):
         if type(self.limit) is not int or not 10 <= self.limit <= 180:
             raise ValueError("单段时限须为 10 到 180 秒")
         orientation, size = self.geometry()
         caps = self.shell("getevent", "-lp", self.node)
+        if "monotonic clock" in caps.lower():
+            raise ValueError("触屏未能启用设备单调时钟")
         axes = []
         for axis in ("X", "Y"):
             match = re.search(r"ABS_MT_POSITION_" + axis + r".*?\bmin\s+(-?\d+),\s*max\s+(-?\d+)", caps)
-            if not match or "INPUT_PROP_DIRECT" not in caps:
+            if not match or int(match[1]) >= int(match[2]) or "INPUT_PROP_DIRECT" not in caps:
                 raise ValueError("目标触屏权限不足或无法确认直接触屏坐标范围")
             axes.append(list(map(int, match.groups())))
         pair.update(device_path=self.node, orientation=orientation, display_size=size, active_rect=[0, 0, *size],
@@ -90,9 +103,18 @@ class AndroidCapture:
                 # FD proof uses the actual long-lived reader, not access(2) or a short-lived permission probe.
                 files = self.shell("ls", "-l", f"/proc/{reader}/fd")
                 if self.node in (line.rsplit(" -> ", 1)[-1] for line in files.splitlines()):
+                    raw = self.video.parent / "getevent.raw"
+                    if b"monotonic clock" in raw.read_bytes().lower():
+                        raise ValueError("触屏未能启用设备单调时钟")
                     if self.shell("test -s " + self.remote + ".mp4 && echo ready || echo pending") == "ready":
-                        return self.clock()
+                        start = self.clock()
+                        if self.stop.is_set():
+                            break
+                        if all(p.poll() is None for p in self.processes.values()):
+                            return start
             time.sleep(.2)
+        if self.stop.is_set():
+            raise ValueError("两路就绪前已收到停止请求")
         raise ValueError("未能核实录屏写入与目标触屏打开状态")
 
     def monitor(self, pair, announce):
@@ -127,8 +149,11 @@ class AndroidCapture:
             except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
                 failures.append(f"{name} 收尾失败 {exc}")
                 if process.poll() is None:
-                    process.kill()
-                    process.wait(timeout=4)
+                    try:
+                        process.kill()
+                        process.wait(timeout=4)
+                    except (OSError, subprocess.SubprocessError) as stop_error:
+                        failures.append(f"{name} 本地采集进程未确认结束 {stop_error}")
         for stream in self.streams:
             stream.close()
         if self.previous is not None:
@@ -140,7 +165,8 @@ class AndroidCapture:
             try:
                 adb("-s", self.serial, "pull", self.remote + ".mp4", str(self.video))
                 # Only reclaim the files belonging to this randomly named, collected segment.
-                self.shell("rm", "-f", *(self.remote + suffix for suffix in (".mp4",".getevent.pid",".screenrecord.pid")))
+                if not failures:
+                    self.shell("rm", "-f", *(self.remote + suffix for suffix in (".mp4",".getevent.pid",".screenrecord.pid")))
             except (OSError, RuntimeError) as exc:
                 failures.append("保留设备材料 " + self.remote + "：" + str(exc))
         if failures:
