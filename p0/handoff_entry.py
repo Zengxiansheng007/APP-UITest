@@ -1,0 +1,253 @@
+"""Compare independently recorded candidates and publish one reviewed business branch."""
+from itertools import zip_longest
+from pathlib import Path, PureWindowsPath
+import re
+import shutil
+from tempfile import TemporaryDirectory
+
+from .alignment import read_contacts
+from .case_projection import project
+from .computer import read, write
+from .handoff import FIELDS, MODES, _candidate
+from .publication import ASSETS, case_digest, digest, read_active
+from .review import ReviewStore, present, questions
+
+
+def candidate_path(root, value):
+    path = (root / value).resolve(strict=True)
+    if path.parent.parent != root / "recordings" or not re.fullmatch(r"candidate(?:-\d+)?\.json", path.name):
+        raise ValueError("请选择本试点录制目录的候选文件")
+    return path
+
+
+def phone_source(root, path, pilot, binding):
+    item = read(path)
+    folder = path.parent
+    recording = folder.name
+    video = folder / (recording + ".mp4")
+    touch = folder / (recording + ".touch.json")
+    if (Path(item["video"]).resolve() != video or Path(item["touch"]).resolve() != touch
+            or Path(item["case"]["source"]).resolve() != touch or video.resolve() != video or touch.resolve() != touch):
+        raise ValueError("候选必须引用本次录屏和触点原件")
+    pair = read(touch)
+    kind = pilot.get("evidence_kind", "live")
+    evidence = {p.relative_to(root).as_posix(): digest(p) for p in (video, touch)}
+    if (item["mode"] != "finger" or item["pilot_sha256"] != binding or pair["pilot_sha256"] != binding
+            or pair["schema"] != "android-p0/touch-v1" or pair["state"] != "complete" or not pair["ready"]
+            or pair["recording_id"] != recording or item["recording_id"] != recording
+            or item["evidence_kind"] != kind or pair["evidence_kind"] != kind or pair["serial"] != pilot["serial"]
+            or pair["video"]["file"] != video.name or item["video_sha256"] != pair["video"]["sha256"]
+            or item["video_sha256"] != evidence[video.relative_to(root).as_posix()]
+            or item["touch_sha256"] != evidence[touch.relative_to(root).as_posix()]):
+        raise ValueError("请核对试点、录制编号及双原件摘要，缺件请补录")
+    if any(pair["pilot"].get(k) != pilot[k] for k in ("package","version","apk_sha256","goal","role","start_state","data","success")):
+        raise ValueError("触点文件中的试点信息与绑定不符")
+    case = item["case"]
+    contacts = {c["event_id"]: c for c in read_contacts(pair)}
+    used = set()
+    if not item["steps"] or len(case["steps"]) != len(item["steps"]):
+        raise ValueError("手机候选步骤不完整")
+    for step, entry in zip(item["steps"], case["steps"]):
+        ids = step["event_ids"]
+        start, end = step["video_interval_ms"]
+        location = f"{touch.name}#{','.join(ids)} / {video.name} @ {start}–{end} ms"
+        if (not ids or len(set(ids)) != len(ids) or not set(ids) <= contacts.keys() or used.intersection(ids)
+                or not 0 <= start <= end <= pair["video"]["last_pts_ms"]
+                or step["source"] != location or any(step[k] != entry[k] for k in ("action","source","expected","expected_sources"))):
+            raise ValueError("候选引用的触点、时段或业务步骤与原件不符")
+        used.update(ids)
+        step["traces"] = list(evidence)
+        step["input"] = "，".join(case["data"][key] for key in entry["data_refs"])
+    return dict(**item, path=path.relative_to(root).as_posix(), sha256=digest(path), evidence_sha256=evidence)
+
+
+def compare(root, request):
+    pilot = read(root / "pilot.json")
+    binding = digest(root / "pilot.json")
+    pc, phone = [candidate_path(root, request[m + "_candidate"]) for m in MODES]
+    if pc.name != "candidate.json":
+        raise ValueError("请选择电脑操控入口的候选")
+    computer = _candidate(root, pc.parent, "computer", binding)
+    if (read(pc.parent / "computer.json")["pilot"] != pilot
+            or computer["evidence_kind"] != pilot.get("evidence_kind", "live")):
+        raise ValueError("电脑录制与当前试点不符")
+    for i, step in enumerate(computer["steps"], 1):
+        path = pc.parent / f"event-{i:04d}.json"
+        if path.is_file():
+            event = read(path)
+            if step["input"] != (event["value"] if event["kind"] == "input" else ""):
+                raise ValueError("电脑步骤的输入与原事件不符")
+    finger = phone_source(root, phone, pilot, binding)
+    sources = dict(computer=computer, finger=finger)
+    for source in sources.values():
+        case = source["case"]
+        if (case["title"] != pilot["goal"] or case["role"] != pilot["role"]
+                or case["preconditions"] != pilot["start_state"] or case["data"].get("试点数据") != pilot["data"]):
+            raise ValueError("候选与绑定的核心业务、角色、数据或起点不符")
+    rows = []
+    for i, (a, b) in enumerate(zip_longest(computer["steps"], finger["steps"]), 1):
+        differences = [k for k in FIELDS if a is None or b is None or a[k] != b[k]]
+        rows.append(dict(step=i, computer=a, finger=b, differences=differences))
+    return dict(sources=sources, rows=rows, pilot_sha256=binding)
+
+
+def resolve_comparison(root, request):
+    report = compare(root, request)
+    selected = request["selected"]
+    decisions = request["decisions"]
+    if selected not in MODES or not isinstance(decisions, dict):
+        raise ValueError("请选择候选并按步骤提供裁决")
+    for source in report["sources"].values():
+        issues = source.get("questions", []) + questions(source["case"])
+        if issues:
+            raise ValueError("请澄清业务规则或补录证据：" + "；".join(issues))
+        if any(step["gap"] for step in source["steps"]):
+            raise ValueError("关键动作有缺证，请在原入口补录")
+    notes = {}
+    for row in report["rows"]:
+        key = str(row["step"])
+        if row["differences"]:
+            if not present(decisions.get(key, decisions.get(row["step"]))):
+                raise ValueError(f"请填写第 {key} 步的业务差异裁决及依据")
+            notes[key] = decisions.get(key, decisions.get(row["step"])).strip()
+    return dict(**report, selected=selected, decisions=notes, case=report["sources"][selected]["case"])
+
+
+def segment(value):
+    if (not present(value) or value in (".", "..") or re.search(r'[<>:"/\\|?*\x00-\x1f]', value)
+            or value.endswith((".", " ")) or PureWindowsPath(value).is_reserved()):
+        raise ValueError("业务目录标识无效")
+    return value
+
+
+def branch_path(request, key):
+    parts = request["branch"]
+    if not isinstance(parts, list) or len(parts) < 5:
+        raise ValueError("请提供项目组、产品、系统、各层模块及功能")
+    base = Path(request.get("asset_root", "D:/APP-UITest")).resolve()
+    branch = base.joinpath(*(segment(p) for p in parts), "cases", segment(key), "branches",
+                           segment(request.get("branch_id", "main")))
+    if branch.resolve() != branch:
+        raise ValueError("业务分支不能跨目录重定向")
+    return branch
+
+
+def proof_path(root, key, version):
+    return root / "comparisons" / f"{segment(key)}-v{version}.json"
+
+
+def begin(root, request):
+    result = resolve_comparison(root, request)
+    store = ReviewStore(root)
+    active = root / "handoff.json"
+    if active.exists():
+        old = read_active(root)["handoff"]
+        key, version = old["review_id"], old["version"]
+        if (root / "frozen").exists():
+            raise ValueError("此试点已固化，无法重新交接")
+        latest = store.get(key)
+        if latest["version"] > version:
+            if latest["case"] != result["case"]:
+                raise ValueError("最新业务修订与候选不符，请重新核对")
+            version = latest["version"]
+        else:
+            if latest["case"] == result["case"]:
+                raise ValueError("该业务版本已交接")
+            version = store.revise(key, version, result["case"])["version"]
+    else:
+        key, version = store.create(result["case"]), 1
+    proof = proof_path(root, key, version)
+    proof.parent.mkdir(exist_ok=True)
+    if proof.exists() and read(proof) != result:
+        raise ValueError("版本已关联另一份对照，请创建新修订")
+    write(proof, result)
+    return store.get(key, version)
+
+
+def publish(root, request):
+    key, version = request["id"], request["version"]
+    if type(version) is not int or version < 1:
+        raise ValueError("版本须为正整数")
+    branch = branch_path(request, key)
+    store = ReviewStore(root)
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")  # Serialize competing releases and review changes for this pilot.
+        record = store.get_final(key, version)
+        if store.get(key)["version"] != version:
+            raise ValueError("请选择最新评审版本")
+        confirmations = store.confirmations(key, version)
+        kind = "simulated" if read(root / "pilot.json").get("evidence_kind") == "simulated" else "human"
+        if ([c["stage"] for c in confirmations] != ["rules","full"]
+                or any(c["evidence_kind"] != kind for c in confirmations)):
+            raise ValueError("规则和全文确认来源须与试点类型一致")
+        proof = read(proof_path(root, key, version))
+        candidates = {m + "_candidate": proof["sources"][m]["path"] for m in MODES}
+        checked = resolve_comparison(root, dict(**candidates, selected=proof["selected"], decisions=proof["decisions"]))
+        if checked != proof or checked["case"] != record["case"]:
+            raise ValueError("评审后候选、原件或业务内容已变更，请重新对照")
+        packet = dict(**proof, review_id=key, version=version, confirmations=confirmations)
+        handoff = root / "handoff.json"
+        old = read(handoff) if handoff.exists() else None
+        if old:
+            if old["review_id"] != key or old["publication"]["branch"] != str(branch):
+                raise ValueError("本试点已绑定另一个用例或分支")
+            if old["version"] == version:
+                return read_active(root)["handoff"]
+            if (root / "frozen").exists() or old["version"] > version:
+                raise ValueError("已固化或选定版本已过期")
+        return install(root, branch, packet, old)
+
+
+def install(root, branch, packet, old):
+    branch.parent.mkdir(parents=True, exist_ok=True)
+    case = packet["case"]
+    key, version = packet["review_id"], packet["version"]
+    with TemporaryDirectory(dir=branch.parent) as stage:
+        path = Path(stage) / "branch"
+        for name in ASSETS:
+            (path / name).parent.mkdir(parents=True, exist_ok=True)
+        source, data, human = project(case, key, version, branch.name)
+        write(path / ASSETS[0], source)
+        write(path / ASSETS[1], data)
+        (path / ASSETS[2]).write_text(human, encoding="utf-8")
+        manifest = dict(schema="app-uitest.release.v1", state="active", branch_id=branch.name, review_id=key,
+                        version=version, pilot_sha256=packet["pilot_sha256"], case_sha256=case_digest(case),
+                        files={name: digest(path / name) for name in ASSETS})
+        write(path / "release.json", manifest)
+        stamp = digest(path / "release.json")
+        packet["publication"] = dict(branch=str(branch), manifest_sha256=stamp)
+        # A retry can resume after either directory rename or before the final atomic pointer write.
+        if old:
+            history = branch.parent.parent / "history" / branch.name / ("v" + str(old["version"]))
+            if history.resolve() != history:
+                raise ValueError("历史目录不能跨目录重定向")
+            if not history.exists():
+                read_active(root)  # Never archive an already damaged or unrelated active release.
+                history.parent.mkdir(parents=True, exist_ok=True)
+                branch.rename(history)
+            if digest(history / "release.json") != old["publication"]["manifest_sha256"]:
+                raise ValueError("旧版本归档清单不匹配")
+            archived = dict(old, publication=dict(old["publication"], branch=str(history)))
+            write(history / "handoff.json", archived)
+        if branch.exists():
+            if (digest(branch / "release.json") != stamp
+                    or any(digest(branch / name) != manifest["files"][name] for name in ASSETS)):
+                raise ValueError("目标业务分支已包含其他内容")
+        else:
+            path.rename(branch)
+        write(root / "handoff.json", packet)
+    return packet
+
+
+def run(request):
+    root = Path(request["root"]).resolve(strict=True)
+    action = request["action"]
+    if action == "compare":
+        return compare(root, request)
+    if action == "begin_review":
+        return begin(root, request)
+    if action == "publish":
+        return publish(root, request)
+    if action == "open":
+        return read_active(root)
+    raise ValueError("请选择 compare、begin_review、publish 或 open")
