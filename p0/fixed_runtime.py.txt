@@ -16,13 +16,20 @@ def positive_reference(root, digest, plans):
                 continue
             image = (path.parent / "start.png").resolve(strict=True)
             if (run["start"].get("screenshot") != "start.png" or image.parent != path.parent
+                    or run["start"]["screenshot_sha256"] != apk_digest(image)
                     or not image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")):
                 continue
+            used = set()
             for index, (step, plan) in enumerate(zip(run["steps"], plans), 1):
                 result = step["result"]
                 evidence = (path.parent / result["evidence"]).resolve(strict=True)
                 before = (path.parent / result["before"]).resolve(strict=True)
                 if (before == evidence or before.parent != path.parent or before.suffix != ".xml"
+                        or before in used or evidence in used
+                        or before.name.partition("-")[0] != evidence.name.partition("-")[0]
+                        or result["action_state"] != ("observed" if plan["action"] == "observe" else "sent")
+                        or result["artifact_sha256"].get("before") != apk_digest(before)
+                        or result["artifact_sha256"].get("evidence") != apk_digest(evidence)
                         or step["reviewed"] != REVIEW["case"]["steps"][index - 1]
                         or step["index"] != index or step["plan"] != plan
                         or evidence.parent != path.parent or evidence.suffix != ".xml"
@@ -33,6 +40,7 @@ def positive_reference(root, digest, plans):
                         or result["read_object"].get("password") == "true"
                         or result["read_object"].get(plan["attribute"]) != result["actual"]):
                     break
+                used.update((before, evidence))
             else:
                 reports.append((run["finished"], path))
         except (ValueError, OSError, KeyError, TypeError, AttributeError, ET.ParseError):
@@ -91,7 +99,7 @@ def execute(confirmed=False, override=None):
         start = observe(PILOT, transport=transport)
         image = start.pop("screenshot")
         (output / "start.png").write_bytes(image)
-        report["start"] = dict(start, screenshot="start.png")
+        report["start"] = dict(start, screenshot="start.png", screenshot_sha256=apk_digest(output / "start.png"))
         differences = check_start(PILOT, start)
         if differences:
             raise ValueError("；".join(differences))

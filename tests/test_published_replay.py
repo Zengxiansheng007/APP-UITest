@@ -41,6 +41,56 @@ class PublishedReplayTests(unittest.TestCase):
 
 
 
+    def test_control_requires_intact_positive_and_keeps_independent_originals(self):
+        with TemporaryDirectory() as temp, patch("subprocess.run", side_effect=AssertionError("real adb")):
+            root = Path(temp)
+            request = make_trial(root)
+            state, _ = drive(request)
+            identity = dict(root=temp, review_id=request["review_id"], version=1)
+            build = dict(identity, attempt=state["attempt"])
+            bindings = invoke("app-script-build", dict(build, action="inspect"))["result"]["bindings"]
+            frozen = invoke("app-script-build", dict(build, action="freeze", approvals=["模拟订单核验"],
+                                                      reviewed_bindings=bindings))["result"]
+            script = Path(frozen["script"])
+            data = script.parents[1] / "test-data.json"
+            originals = script.read_bytes(), data.read_bytes()
+            replay = dict(identity, confirmed=True, model_enabled=False)
+            control = dict(replay, override=[1, "SIM-B999"])
+            self.assertEqual("invalid", invoke("app-replay", control)["status"])
+            positive = invoke("app-replay", replay)["result"]
+            path = Path(positive["report"])
+            raw = path.read_bytes()
+            step = json.loads(raw)["steps"][0]["result"]
+            scene = path.parent / step["evidence"]
+            original_scene = scene.read_bytes()
+            scene.write_bytes(original_scene + b" ")
+            self.assertEqual("invalid", invoke("app-replay", control)["status"])
+            scene.write_bytes(original_scene)
+            invalid = json.loads(raw)
+            invalid["steps"][0]["result"]["action_state"] = "not-sent"
+            path.write_text(json.dumps(invalid), encoding="utf-8")
+            self.assertEqual("invalid", invoke("app-replay", control)["status"])
+            path.write_bytes(raw)
+            for bad in ([1, "SIM-A001"], [1, "SIM-B999", 2, "SIM-C123"], [2, "SIM-B999"]):
+                self.assertEqual("invalid", invoke("app-replay", dict(replay, override=bad))["status"])
+            negative = invoke("app-replay", control)["result"]
+            self.assertEqual(("failed", "detected"), (negative["status"], negative["control_outcome"]))
+            negative_path = Path(negative["report"])
+            report = json.loads(negative_path.read_bytes())
+            self.assertNotEqual(positive["attempt"], negative["attempt"])
+            self.assertEqual(path, root / report["positive_report"])
+            self.assertEqual(positive["script_sha256"], negative["script_sha256"])
+            self.assertFalse(report["model_enabled"])
+            target = report["steps"][report["failed_step"] - 1]["result"]
+            self.assertEqual(("SIM-B999", "SIM-A001"), (target["expected"], target["actual"]))
+            self.assertTrue((negative_path.parent / target["evidence"]).is_file())
+            self.assertNotEqual(step["evidence"], target["evidence"])
+            self.assertEqual(raw, path.read_bytes())
+            self.assertEqual(originals, (script.read_bytes(), data.read_bytes()))
+            path.unlink()
+            self.assertEqual("invalid", invoke("app-replay", control)["status"])
+
+
     def test_workbench_review_then_replay_via_named_entries(self):
         import tkinter as tk
         from tkinter import ttk
@@ -58,12 +108,22 @@ class PublishedReplayTests(unittest.TestCase):
             mount(window, root)
             buttons = {item.cget("text"): item for item in descendants(window) if isinstance(item, ttk.Button)}
             with patch("p0.replay_ui.filedialog.askopenfilename", return_value=state["report"]), \
-                    patch("p0.replay_ui.simpledialog.askstring", return_value="模拟核对订单详情原件"), \
+                    patch("p0.replay_ui.simpledialog.askstring", side_effect=["模拟核对订单详情原件", "SIM-B999"]), \
+                    patch("p0.replay_ui.simpledialog.askinteger", return_value=1), \
                     patch("p0.replay_ui.messagebox.askyesno", return_value=True), \
                     patch("p0.replay_ui.messagebox.showerror") as errors:
                 buttons["逐步复核并固化"].invoke()
                 buttons["正向回放"].invoke()
+                buttons["错误预期对照"].invoke()
                 errors.assert_not_called()
-            report, = (root / "replays").glob("*/report.json")
-            self.assertEqual("passed", json.loads(report.read_bytes())["status"])
-            self.assertTrue((root / "sample-publication/runs" / report.parent.name / "report.html").is_file())
+            reports = list((root / "replays").glob("*/report.json"))
+            self.assertEqual(2, len(reports))
+            statuses = set()
+            for report in reports:
+                raw = json.loads(report.read_bytes())
+                statuses.add((raw["status"], raw.get("control_outcome")))
+                html = root / "sample-publication/runs" / report.parent.name / "report.html"
+                self.assertIn("SIM-A001", html.read_text(encoding="utf-8"))
+                if raw.get("control_outcome") == "detected":
+                    self.assertIn("SIM-B999", html.read_text(encoding="utf-8"))
+            self.assertEqual({("passed", None), ("failed", "detected")}, statuses)

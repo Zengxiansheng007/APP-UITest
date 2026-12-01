@@ -13,7 +13,7 @@ from test_explore import CapturedDevice, draft_plan
 
 
 class ReplayTest(unittest.TestCase):
-    def setUp(self):
+    def build_trial(self, step_count=1, on_timeout="pending"):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -25,7 +25,7 @@ class ReplayTest(unittest.TestCase):
         (self.root / "pilot.json").write_text(json.dumps(pilot))
         case = dict(title="draft", role="reviewer", data={"id": "QW2026"}, preconditions="draft",
                     source="fixture", steps=[dict(action="tap draft", expected="QW2026",
-                                                  data_refs=["id"], source="fixture")])
+                                                  data_refs=["id"], source="fixture") for _ in range(step_count)])
         reviews = ReviewStore(self.root)
         key = reviews.create(case)
         reviews.confirm_rules(key, 1)
@@ -37,8 +37,9 @@ class ReplayTest(unittest.TestCase):
         session.select(key, 1)
         with patch("p0.exploration.observe", return_value=dict(pilot, texts=["Chat"])):
             session.prepare(True)
-        session.device = CapturedDevice(["before", "QW2026"])
-        session.step(dict(draft_plan(), on_timeout="pending"))
+        session.device = CapturedDevice(["before", "QW2026"] * step_count)
+        for _ in range(step_count):
+            session.step(dict(draft_plan(), on_timeout=on_timeout))
         self.trace = session.report_path
         trace = json.loads(self.trace.read_bytes())
         trace.update(manifest_sha256=handoff["publication"]["manifest_sha256"], evidence_kind="live")
@@ -47,9 +48,10 @@ class ReplayTest(unittest.TestCase):
             result["artifact_sha256"] = {field: hashlib.sha256((self.trace.parent / result[field]).read_bytes()).hexdigest()
                                          for field in ("before", "evidence")}
         self.trace.write_text(json.dumps(trace), encoding="utf-8")
-        self.note = ["Draft text matches the identifier after tapping the field."]
+        self.note = ["Draft text matches the identifier after tapping the field."] * step_count
 
     def test_freeze_requires_original_evidence_and_engineering_review(self):
+        self.build_trial()
         with self.assertRaises(ValueError):
             freeze(self.root, self.trace, [])
         trace = json.loads(self.trace.read_text(encoding="utf-8"))
@@ -60,29 +62,15 @@ class ReplayTest(unittest.TestCase):
         self.assertFalse((self.root / "frozen/fixed.py").exists())
 
     def test_same_script_reads_new_device_values_and_preserves_both_runs(self):
+        self.build_trial()
         script = freeze(self.root, self.trace, self.note)
         with self.assertRaises(ValueError):
             freeze(self.root, self.trace, self.note)
         with self.assertRaises(ValueError):
             replay(self.root, False)
-        import subprocess
-        from types import SimpleNamespace
-        digest = hashlib.sha256((self.root / "test.apk").read_bytes()).hexdigest()
-        outputs = {"devices": b"List of devices attached\ns device\n",
-                   "dumpsys window windows": b"mCurrentFocus=Window{123 test.app/Main}",
-                   "dumpsys package test.app": b"versionName=1\n",
-                   "pm path test.app": b"package:/x/base.apk\n",
-                   "sha256sum /x/base.apk": digest.encode(),
-                   "screencap -p": b"\x89PNG\r\n\x1a\nfixture"}
-        live = CapturedDevice(["Chat", "before", "QW2026", "Chat", "before", "FRESH",
-                               "Chat", "before", "QW2026", "Chat", "before", "NO_NODE"])
-        def fixture_adb(args, **kwargs):
-            cmd = " ".join(args[4:] if args[1] == "-s" else args[1:])
-            data = live.snapshot() if cmd.startswith("cat ") else outputs.get(cmd, b"")
-            if b'text="NO_NODE"' in data:
-                data = b"<hierarchy/>"
-            return SimpleNamespace(stdout=data, stderr=b"", returncode=0)
-        with patch.object(subprocess, "run", fixture_adb):
+        scenes = ["Chat", "before", "QW2026", "Chat", "before", "FRESH",
+                  "Chat", "before", "QW2026", "Chat", "before", "NO_NODE"]
+        with self.simulated_transport(scenes):
             with self.assertRaisesRegex(ValueError, "正向"):
                 replay(self.root, True, (1, "WRONG"))
             passed = replay(self.root, True)
@@ -133,3 +121,34 @@ class ReplayTest(unittest.TestCase):
         script.write_text("# modified", encoding="utf-8")
         with self.assertRaises(ValueError):
             replay(self.root, True)
+
+    def simulated_transport(self, values):
+        from types import SimpleNamespace
+        digest = hashlib.sha256((self.root / "test.apk").read_bytes()).hexdigest()
+        outputs = {"devices": b"List of devices attached\ns device\n",
+                   "dumpsys window windows": b"mCurrentFocus=Window{123 test.app/Main}",
+                   "dumpsys package test.app": b"versionName=1\n",
+                   "pm path test.app": b"package:/x/base.apk\n",
+                   "sha256sum /x/base.apk": digest.encode(),
+                   "screencap -p": b"\x89PNG\r\n\x1a\nfixture"}
+        live = CapturedDevice(values)
+        def fixture_adb(args, **kwargs):
+            cmd = " ".join(args[4:] if args[1] == "-s" else args[1:])
+            data = live.snapshot() if cmd.startswith("cat ") else outputs.get(cmd, b"")
+            if b'text="NO_NODE"' in data:
+                data = b"<hierarchy/>"
+            return SimpleNamespace(stdout=data, stderr=b"", returncode=0)
+        return patch("subprocess.run", fixture_adb)
+
+    def test_fault_before_control_step_keeps_original_failure_identity(self):
+        self.build_trial(step_count=2, on_timeout="failed")
+        freeze(self.root, self.trace, self.note)
+        scenes = ["Chat", "before", "QW2026", "before", "QW2026",
+                  "Chat", "before", "UNRELATED"]
+        with self.simulated_transport(scenes):
+            replay(self.root, True)
+            path = replay(self.root, True, (2, "WRONG"))
+        control = json.loads(path.read_bytes())
+        self.assertEqual((1, "different-failure"), (control["failed_step"], control["control_outcome"]))
+        self.assertEqual("UNRELATED", control["steps"][0]["result"]["actual"])
+        self.assertEqual(1, len(control["steps"]))
