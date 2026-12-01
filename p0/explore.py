@@ -62,7 +62,8 @@ def validate(plan):
 
 
 def locate(raw, selector, package):
-    nodes = [node.attrib for node in ET.fromstring(raw).iter("node")
+    # Appium's UiAutomator2 source names nodes by Android class, adb dump uses "node".
+    nodes = [node.attrib for node in ET.fromstring(raw).iter()
              if node.get("package") == package and node.get("visible-to-user") != "false"
              and all(node.get(k) == v for k, v in selector.items())]
     if len(nodes) != 1:

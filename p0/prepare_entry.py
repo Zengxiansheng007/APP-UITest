@@ -31,4 +31,4 @@ def run(request: dict) -> dict:
             actual = context.get(key) or "未核对"
             differences.append(f"{device.FIELDS[key]}：预期 {pilot[key]}，实际 {actual}")
     return dict(status="blocked" if differences else "ready", evidence_kind=kind,
-                pilot=pilot, differences=differences, recovery=pilot["recovery"])
+                pilot=pilot, observation=observed, differences=differences, recovery=pilot["recovery"])
