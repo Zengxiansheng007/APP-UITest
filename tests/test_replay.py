@@ -1,0 +1,88 @@
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from p0.exploration import Exploration
+from p0.replay import freeze, replay
+from p0.review import ReviewStore
+from test_explore import CapturedDevice, draft_plan
+
+
+class ReplayTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        apk = self.root / "test.apk"
+        apk.write_bytes(b"test fixture")
+        pilot = dict(serial="s", package="test.app", role="reviewer", data="QW2026",
+                     start_state="draft", version="1", activity="Main", start_text="Chat",
+                     apk=str(apk), apk_sha256=hashlib.sha256(apk.read_bytes()).hexdigest())
+        (self.root / "pilot.json").write_text(json.dumps(pilot))
+        case = dict(title="draft", role="reviewer", data={"id": "QW2026"}, preconditions="draft",
+                    source="fixture", steps=[dict(action="tap draft", expected="Draft displays QW2026",
+                                                  data_refs=["id"], source="fixture")])
+        reviews = ReviewStore(self.root)
+        key = reviews.create(case)
+        reviews.confirm_rules(key, 1)
+        reviews.finalize(key, 1)
+        handoff = dict(review_id=key, version=1, case=case,
+                       pilot_sha256=hashlib.sha256((self.root / "pilot.json").read_bytes()).hexdigest())
+        (self.root / "handoff.json").write_text(json.dumps(handoff))
+        session = Exploration(self.root)
+        session.select(key, 1)
+        with patch("p0.exploration.observe", return_value=dict(pilot, texts=["Chat"])):
+            session.prepare(True)
+        session.device = CapturedDevice(["before", "QW2026"])
+        session.step(draft_plan())
+        self.trace = session.report_path
+        self.note = ["Draft text matches the identifier after tapping the field."]
+
+    def test_freeze_requires_original_evidence_and_engineering_review(self):
+        with self.assertRaises(ValueError):
+            freeze(self.root, self.trace, [])
+        trace = json.loads(self.trace.read_text(encoding="utf-8"))
+        evidence = self.trace.parent / trace["steps"][0]["result"]["evidence"]
+        evidence.write_bytes(evidence.read_bytes().replace(b"QW2026", b"WRONG"))
+        with self.assertRaises(ValueError):
+            freeze(self.root, self.trace, self.note)
+        self.assertFalse((self.root / "frozen/fixed.py").exists())
+
+    def test_same_script_reads_new_device_values_and_preserves_both_runs(self):
+        script = freeze(self.root, self.trace, self.note)
+        with self.assertRaises(ValueError):
+            freeze(self.root, self.trace, self.note)
+        with self.assertRaises(ValueError):
+            replay(self.root, False)
+        import subprocess
+        from types import SimpleNamespace
+        digest = hashlib.sha256((self.root / "test.apk").read_bytes()).hexdigest()
+        outputs = {"devices": b"List of devices attached\ns device\n",
+                   "dumpsys window windows": b"mCurrentFocus=Window{123 test.app/Main}",
+                   "dumpsys package test.app": b"versionName=1\n",
+                   "pm path test.app": b"package:/x/base.apk\n",
+                   "sha256sum /x/base.apk": digest.encode(),
+                   "screencap -p": b"\x89PNG\r\n\x1a\nfixture"}
+        live = CapturedDevice(["Chat", "before", "QW2026", "Chat", "before", "FRESH"])
+        def fixture_adb(args, **kwargs):
+            cmd = " ".join(args[4:] if args[1] == "-s" else args[1:])
+            data = live.snapshot() if cmd.startswith("cat ") else outputs.get(cmd, b"")
+            return SimpleNamespace(stdout=data, stderr=b"", returncode=0)
+        with patch.object(subprocess, "run", fixture_adb):
+            passed = replay(self.root, True)
+            failed = replay(self.root, True, (1, "WRONG"))
+        positive, control = [json.loads(p.read_text(encoding="utf-8")) for p in [passed, failed]]
+        self.assertNotEqual(passed.parent, failed.parent)
+        self.assertEqual("passed", positive["status"])
+        self.assertEqual(positive["script_sha256"], control["script_sha256"])
+        self.assertEqual("failed", control["status"])
+        self.assertEqual("FRESH", control["steps"][0]["result"]["actual"])
+        self.assertTrue((failed.parent / control["steps"][0]["result"]["evidence"]).is_file())
+        script.write_text("# modified", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            replay(self.root, True)
+
+

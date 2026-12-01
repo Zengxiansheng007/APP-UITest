@@ -1,0 +1,83 @@
+from contextlib import closing
+
+
+def execute(confirmed=False, override=None):
+    """Run the fixed path from a separately confirmed live starting point."""
+    if confirmed is not True:
+        raise ValueError("请恢复约定起点并核对账号、角色和数据")
+    script = Path(__file__).resolve()
+    root = script.parent.parent
+    manifest = json.loads(script.with_name("manifest.json").read_text(encoding="utf-8"))
+    digest = apk_digest(script)
+    if digest != manifest["script_sha256"]:
+        raise ValueError("固定脚本已变化")
+    for relative, expected_digest in BINDINGS.items():
+        if apk_digest(root / relative) != expected_digest:
+            raise ValueError(f"绑定材料已变化：{relative}")
+    uri = (root / "reviews.sqlite3").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        row = db.execute("SELECT version,state,payload FROM reviews WHERE id=? ORDER BY version DESC LIMIT 1",
+                         (REVIEW["id"],)).fetchone()
+    if not row or (row[0], row[1], json.loads(row[2])) != (REVIEW["version"], "final", REVIEW["case"]):
+        raise ValueError("定稿已变更，请返回评审")
+    plans = list(fixed_steps())
+    if override is not None:
+        if not isinstance(override, (tuple, list)) or len(override) != 2:
+            raise ValueError("仅可覆盖副本的一个步骤预期")
+        number, expected = override
+        if (type(number) is not int or not 1 <= number <= len(plans) or not isinstance(expected, str)
+                or expected == plans[number - 1]["expected"]):
+            raise ValueError("请选择一个有效步骤并指定不同的字符串预期")
+        plans[number - 1] = dict(plans[number - 1], expected=expected)
+    output = root / "replays" / uuid4().hex
+    output.mkdir(parents=True)
+    path = output / "report.json"
+    report = dict(status="pending", script_sha256=digest, exploration=EXPLORATION,
+                  pilot=PILOT, start=None, review_id=REVIEW["id"], version=REVIEW["version"],
+                  case=REVIEW["case"], steps=[], override=override, model_enabled=False,
+                  reason="", failed_step=None, started=datetime.now(timezone.utc).isoformat())
+
+    def save():
+        tmp = output / "report.tmp"
+        tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+
+    save()
+    try:
+        if apk_digest(PILOT["apk"]) != PILOT["apk_sha256"]:
+            raise ValueError("本地 APK 与试点绑定不符")
+        start = observe(PILOT)
+        image = start.pop("screenshot")
+        (output / "start.png").write_bytes(image)
+        report["start"] = dict(start, screenshot="start.png")
+        differences = check_start(PILOT, start)
+        if differences:
+            raise ValueError("；".join(differences))
+        device = AndroidDevice(PILOT)
+        for index, plan in enumerate(plans, 1):
+            reviewed = REVIEW["case"]["steps"][index - 1]
+            result = run_step(device, plan, output)
+            report["steps"].append(dict(index=index, reviewed=reviewed, plan=plan, result=result))
+            if result["status"] != "passed":
+                report.update(status=result["status"], failed_step=index, reason=result["reason"])
+                break
+            save()
+        else:
+            report["status"] = "passed"
+    except (ValueError, OSError, RuntimeError, ET.ParseError) as exc:
+        report.update(status="pending", reason=str(exc))
+    report["finished"] = datetime.now(timezone.utc).isoformat()
+    save()
+    return path
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="从约定起点运行已固化的 P0")
+    parser.add_argument("--confirm-start", action="store_true")
+    parser.add_argument("--override", nargs=2, metavar=("STEP", "EXPECTED"))
+    args = parser.parse_args()
+    override = (int(args.override[0]), args.override[1]) if args.override else None
+    path = execute(args.confirm_start, override)
+    print(path)
+    raise SystemExit(0 if json.loads(path.read_text(encoding="utf-8"))["status"] == "passed" else 1)
+
