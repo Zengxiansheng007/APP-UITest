@@ -66,20 +66,34 @@ class ReplayTest(unittest.TestCase):
                    "pm path test.app": b"package:/x/base.apk\n",
                    "sha256sum /x/base.apk": digest.encode(),
                    "screencap -p": b"\x89PNG\r\n\x1a\nfixture"}
-        live = CapturedDevice(["Chat", "before", "QW2026", "Chat", "before", "FRESH"])
+        live = CapturedDevice(["Chat", "before", "QW2026", "Chat", "before", "FRESH",
+                               "Chat", "before", "QW2026"])
         def fixture_adb(args, **kwargs):
             cmd = " ".join(args[4:] if args[1] == "-s" else args[1:])
             data = live.snapshot() if cmd.startswith("cat ") else outputs.get(cmd, b"")
             return SimpleNamespace(stdout=data, stderr=b"", returncode=0)
         with patch.object(subprocess, "run", fixture_adb):
+            with self.assertRaisesRegex(ValueError, "正向"):
+                replay(self.root, True, (1, "WRONG"))
             passed = replay(self.root, True)
+            original = passed.read_bytes()
             failed = replay(self.root, True, (1, "WRONG"))
+            detected = replay(self.root, True, (1, "WRONG"))
         positive, control = [json.loads(p.read_text(encoding="utf-8")) for p in [passed, failed]]
         self.assertNotEqual(passed.parent, failed.parent)
         self.assertEqual("passed", positive["status"])
         self.assertEqual(positive["script_sha256"], control["script_sha256"])
         self.assertEqual("failed", control["status"])
         self.assertEqual("FRESH", control["steps"][0]["result"]["actual"])
+        self.assertEqual("different-failure", control["control_outcome"])
+        matching = json.loads(detected.read_text(encoding="utf-8"))
+        self.assertEqual("detected", matching["control_outcome"])
+        self.assertEqual(1, matching["failed_step"])
+        self.assertEqual("WRONG", matching["steps"][0]["result"]["expected"])
+        self.assertEqual("QW2026", matching["steps"][0]["result"]["actual"])
+        self.assertEqual(passed, self.root / matching["positive_report"])
+        self.assertEqual(original, passed.read_bytes())
+        self.assertEqual(positive["script_sha256"], hashlib.sha256(script.read_bytes()).hexdigest())
         self.assertTrue((failed.parent / control["steps"][0]["result"]["evidence"]).is_file())
         script.write_text("# modified", encoding="utf-8")
         with self.assertRaises(ValueError):
