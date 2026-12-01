@@ -135,4 +135,3 @@ def mount(parent, root):
     button(final_row, "交接唯一定稿", send)
     refresh()
     return pane
-

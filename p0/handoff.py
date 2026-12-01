@@ -164,4 +164,3 @@ def publish(root, key, version):
     finally:
         tmp.unlink(missing_ok=True)
     return result
-

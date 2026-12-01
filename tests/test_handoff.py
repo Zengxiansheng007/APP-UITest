@@ -88,4 +88,3 @@ class PilotComparison(unittest.TestCase):
         output = next(w for w in descendants(panel) if isinstance(w, tk.Text))
         self.assertIn("显示 A001", output.get("1.0", "end"))
         self.assertIn("显示第一条", output.get("1.0", "end"))
-
