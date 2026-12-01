@@ -6,7 +6,7 @@ from itertools import zip_longest
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .computer import read, write
+from .computer import candidate_file, read, write
 from .review import ReviewStore, questions
 
 MODES = ("computer", "finger")
@@ -21,7 +21,7 @@ def _candidate(root, folder, mode, binding, path=None):
     folder = (root / folder).resolve()
     if folder.parent != (root / "recordings").resolve() or not folder.name.startswith(mode + "-"):
         raise ValueError("请选择本试点对应入口的录制目录")
-    path = path or folder / "candidate.json"
+    path = path or candidate_file(folder)
     raw = path.read_bytes()
     item = json.loads(raw)
     manifest = folder / ("computer.json" if mode == "computer" else "recording.json")
@@ -94,8 +94,14 @@ def _candidate(root, folder, mode, binding, path=None):
 def compare(root, computer_folder, finger_folder):
     root = Path(root).resolve()
     binding = digest((root / "pilot.json").read_bytes())
-    sources = {mode: _candidate(root, path, mode, binding)
-               for mode, path in zip(MODES, (computer_folder, finger_folder))}
+    sources = {}
+    for mode, supplied in zip(MODES, (computer_folder, finger_folder)):
+        selected = (root / supplied).absolute()
+        if selected.is_dir():
+            sources[mode] = _candidate(root, selected, mode, binding)
+        else:
+            file = candidate_file(selected.parent, selected.name)
+            sources[mode] = _candidate(root, selected.parent, mode, binding, file)
     rows = []
     for i, (computer, finger) in enumerate(zip_longest(*(s["steps"] for s in sources.values())), 1):
         differences = [k for k in FIELDS if not computer or not finger or computer[k] != finger[k]]
@@ -177,7 +183,7 @@ def _publish(root, store, key, version):
             raise ValueError("本试点已交接另一个定稿版本，请重新对照")
     if report["case"] != record["case"] or store.get(key)["version"] != version:
         raise ValueError("用例已修改，请重新核对候选并完成两次评审")
-    paths = [Path(report["sources"][mode]["path"]).parent for mode in MODES]
+    paths = [report["sources"][mode]["path"] for mode in MODES]
     current = compare(root, *paths)
     if current["sources"] != report["sources"] or current["pilot_sha256"] != report["pilot_sha256"]:
         raise ValueError("候选或试点已更改，请重新对照")

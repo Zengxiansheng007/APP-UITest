@@ -105,7 +105,7 @@ def mount(parent, root):
     def comparisons():
         pc, phone = paths()
         if (phone.parent / "recording.json").is_file():
-            return compare_history(root, pc.parent, phone.parent)
+            return compare_history(root, pc, phone)
         return call("compare", **candidates())
 
     def show():
