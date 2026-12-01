@@ -1,0 +1,2 @@
+# Preserve the byte digest of the Windows recorder's CRLF original.
+*.touch.json -text whitespace=trailing-space,cr-at-eol

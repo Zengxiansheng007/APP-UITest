@@ -19,6 +19,31 @@ python -m p0 --root runs/qwen
 
 手机手录还需要 FFmpeg。可将可执行文件的绝对路径放入当前进程的 `P0_FFMPEG`，或将 ffmpeg 加入 PATH。在「手机手点」页填写已核对的触屏节点并启动可见终端。两路均就绪后在手机上操作，最后在该终端按一次 Ctrl+C。用「打开双原件并转写」选择同次 MP4 和触点文件。已有静态画面录制仍可从历史入口重开。
 
+## 无设备演练
+
+以下命令使用虚构的订单、可播放的合成 MP4、触点轨迹和本地 Appium 回执。请给每次演练指定一个尚未创建的目录。在装有 FFmpeg 的 Windows 主机上运行：
+
+```powershell
+python -m examples.pilot_simulation runs/my-order --ffmpeg (Get-Command ffmpeg).Source --full
+```
+
+完成后打开该目录中的 `simulation-result.json`，其中列出了固化脚本与两次独立回放的离线 HTML。正向回放应读到 `SIM-A001`，错误预期对照应在同一步报告预期 `SIM-B999`、实测 `SIM-A001`。设备操作、厂商请求和评审人在此演练中均为模拟。逐票结果与延期验收见 [v1.1 模拟交付](docs/v1.1-simulation.md)。
+
+只想从录制稿编写中文用例时，可把 [同次模拟 MP4 与触点文件](examples/fixtures/order-handset) 交给项目的 `app-uitest`，说明「把这两个文件转成功能测试用例」。命令行可传入下面的请求，`root` 用于保存生成的候选。如果 FFmpeg 不在 PATH 中，请先设置 `P0_FFMPEG`。
+
+```json
+{
+  "intent": "将手机手录转为中文用例",
+  "input": {
+    "root": "runs/sample-author",
+    "video": "examples/fixtures/order-handset/e085637eb6d34aa2b7e23696e3b69763.mp4",
+    "touch": "examples/fixtures/order-handset/e085637eb6d34aa2b7e23696e3b69763.touch.json"
+  }
+}
+```
+
+将请求保存为 UTF-8 JSON，从仓库根目录执行 `python -m p0 invoke app-uitest --request 请求.json`。
+
 ```powershell
 python -m unittest discover -s tests -v
 ```
