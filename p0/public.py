@@ -45,9 +45,17 @@ def dispatch(request):
 
 
 def invoke(name, request):
+    release = catalog()
+    bindings = {}
+    if release.get("installation_lock") and name in (*release["entries"], "app-uitest", "android-p0-workbench"):
+        from .install import resolve_entry
+        try:
+            bindings = resolve_entry(PACKAGE.parent, name, release)
+        except (OSError, KeyError, ValueError) as exc:
+            return dict(owner=release["owner"], entry=name, entry_version=release["entries"].get(name, release)["version"],
+                        status="missing", reason=str(exc))
     if name in ("app-uitest", "android-p0-workbench"):
         return dispatch(request)
-    release = catalog()
     entry = release["entries"].get(name)
     if entry is None:
         return dict(owner=release["owner"], entry=name, status="missing", reason="当前 APP 发布未登记此入口")
@@ -63,4 +71,4 @@ def invoke(name, request):
         result = import_module("." + entry["module"], __package__).run(request)
     except (ValueError, TypeError, KeyError, OSError, RuntimeError, ImportError) as exc:
         return dict(identity, status="invalid", reason=str(exc), path=str(module_path))
-    return dict(identity, status="returned", result=result, path=str(module_path))
+    return dict(identity, status="returned", result=result, path=str(module_path), upstream=bindings)

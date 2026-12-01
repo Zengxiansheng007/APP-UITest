@@ -25,6 +25,28 @@ def translate(case, to_chinese):
 
 def human_view(case):
     """Four business columns shared by full review and the released branch."""
+    from pathlib import Path
+    from .install import read
+    from .public import PACKAGE
+
+    release = read(PACKAGE / "release.json")
+    if release.get("installation_lock"):
+        import hashlib
+        import json
+        import runpy
+        from .install import resolve_entry
+
+        upstream = resolve_entry(PACKAGE.parent, "test-case-authoring", release)
+        renderer = Path(upstream["test-case-authoring"]["path"]) / "scripts/formal_human_view.py"
+        fingerprint = hashlib.sha256(json.dumps(case, sort_keys=True).encode()).hexdigest()
+        request = dict(schema_version="ui-test.tca-human-view-request.v1", display_name=case["title"],
+                       identity=dict(renderer_version="tca-human-view-v1", build_fingerprint=fingerprint),
+                       request_hash=fingerprint, steps=[
+                           dict(sequence=i, operation=s["action"], expected=s["expected"], assertions=[],
+                                parameters=[dict(label=k, value=case["data"][k]) for k in s["data_refs"]])
+                           for i, s in enumerate(case["steps"], 1)])
+        return runpy.run_path(str(renderer))["render_formal_human_view"](request)["markdown"].rstrip()
+
     def cell(value):
         return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\n", "<br>")
 
