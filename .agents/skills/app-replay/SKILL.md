@@ -11,6 +11,8 @@ description: 执行已发布 Android P0 固定脚本的无模型独立回放。U
 
 ## Validation
 
+查阅历史清单时给本入口提交 `{"action":"inspect_manifest","manifest":"<清单绝对路径>"}`。返回用例身份、版本、清单格式和同目录固定脚本的 SHA-256。此操作仅读取文件。
+
 运行 `python -m p0 invoke app-replay --request request.json`。隔离回归使用 `python -B -m unittest discover -s tests -p test_published_replay.py`。
 
 ## Safety

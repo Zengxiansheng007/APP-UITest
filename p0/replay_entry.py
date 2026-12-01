@@ -1,12 +1,14 @@
 """Run the selected fixed script, then rebuild its branch-owned offline report."""
 from pathlib import Path
 
-from .build_entry import selected
-from .replay import load, replay
+from .publication import selected
+from .replay import inspect_manifest, load, replay
 from . import report_entry
 
 
 def run(request):
+    if request.keys() == {"action", "manifest"} and request["action"] == "inspect_manifest":
+        return inspect_manifest(request["manifest"])
     if request.keys() - {"root", "review_id", "version", "confirmed", "override", "model_enabled"}:
         raise ValueError("回放仅接受用例身份、起点确认及可选的单步预期覆盖")
     if request.get("model_enabled", False) is not False:

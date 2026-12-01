@@ -2,17 +2,8 @@
 from pathlib import Path
 import re
 
-from .publication import read_active
+from .publication import selected
 from .replay import freeze, inspect_trace, load
-
-
-def selected(request):
-    release = read_active(request["root"])
-    packet = release["handoff"]
-    if (type(request["version"]) is not int or request["version"] != packet["version"]
-            or request["review_id"] != packet["review_id"]):
-        raise ValueError("所选用例或版本与生效发布不符")
-    return release
 
 
 def run(request):

@@ -124,7 +124,7 @@ def _freeze(root, exploration_path, approvals, reviewed_bindings):
         script = folder / "fixed.py"
         script.write_text(render_script(trace, bound, exploration, root), encoding="utf-8")
         compile(script.read_bytes(), str(script), "exec")
-        manifest = dict(script_sha256=sha(script), exploration=exploration, bindings=bound,
+        manifest = dict(schema="app.fixed.v1", script_sha256=sha(script), exploration=exploration, bindings=bound,
                         review_id=trace["review"]["id"], version=trace["review"]["version"],
                         approvals=approvals)
         (folder / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
@@ -133,10 +133,25 @@ def _freeze(root, exploration_path, approvals, reviewed_bindings):
     return target / "fixed.py"
 
 
+def inspect_manifest(path):
+    """Inspect an archived or current frozen pair without importing the generated Python."""
+    path = Path(path).resolve(strict=True)
+    manifest = load(path)
+    schema = manifest.get("schema", "app.fixed.v1")
+    if schema != "app.fixed.v1":
+        raise ValueError(f"不兼容的固化清单 {schema}；此入口支持 app.fixed.v1：{path}")
+    script = path.with_name("fixed.py")
+    if not manifest.get("review_id") or type(manifest.get("version")) is not int:
+        raise ValueError(f"固化清单缺少用例身份 {path}")
+    if sha(script) != manifest.get("script_sha256"):
+        raise ValueError("固化脚本摘要不符，请检查文件")
+    return dict(schema=schema, review_id=manifest["review_id"], version=manifest["version"],
+                script_sha256=manifest["script_sha256"], script=str(script), manifest=str(path))
+
+
 def replay(root, confirmed=False, override=None):
     script = Path(read_active(root)["branch"]) / "tests/frozen/fixed.py"
-    if sha(script) != load(script.with_name("manifest.json"))["script_sha256"]:
-        raise ValueError("固化脚本摘要不符，请检查文件")
+    inspect_manifest(script.with_name("manifest.json"))
     runtime = runpy.run_path(str(script))
     if Path(runtime["ROOT"]) != Path(root).resolve():
         raise ValueError("脚本属于其他试点")
