@@ -11,6 +11,7 @@ from unittest.mock import patch
 from examples.explore_simulation import drive, make_trial
 from examples.prepare_simulation import make_request
 from p0.__main__ import main
+from p0 import device
 from p0.public import invoke
 
 
@@ -18,6 +19,26 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4
 
 
 class ExploreRecovery(unittest.TestCase):
+    @staticmethod
+    def transport(*args):
+        if args == ("devices",):
+            return b"List of devices attached\nSIM-01\tdevice\n"
+        if args[:2] != ("-s", "SIM-01"):
+            raise AssertionError(args)
+        tail = args[2:]
+        replies = {
+            ("shell","dumpsys","window","windows"): b"mCurrentFocus=Window{40 u0 cn.example.orders/.Home}",
+            ("shell","dumpsys","package","cn.example.orders"): b"versionName=1.0\n",
+            ("shell","pm","path","cn.example.orders"): b"package:/fake/base.apk\n",
+            ("shell","sha256sum","/fake/base.apk"): hashlib.sha256(b"fixture").hexdigest().encode(),
+            ("exec-out","screencap","-p"): PNG,
+        }
+        if tail[:2] == ("exec-out","cat"):
+            return '<hierarchy><node package="cn.example.orders" text="查询订单"/></hierarchy>'.encode()
+        if tail[:2] in (("shell","uiautomator"), ("shell","rm")):
+            return b""
+        return replies[tail]
+
     def test_rebind_cannot_damage_publication(self):
         from p0.publication import read_active
         with tempfile.TemporaryDirectory() as tmp:
@@ -42,12 +63,12 @@ class ExploreRecovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             request = make_request(root)
-            observed = dict(request.pop("observation"), screenshot=PNG)
+            request.pop("observation")
             request["evidence_kind"] = "live"
             path = root / "request.json"
             path.write_text(json.dumps(request), encoding="utf-8")
             output = io.BytesIO()
-            with patch("p0.device.observe", return_value=observed), patch.object(sys, "argv", [
+            with patch("p0.device.adb", self.transport), patch.object(sys, "argv", [
                     "p0", "invoke", "app-prepare", "--request", str(path)]), patch("sys.stdout") as console:
                 console.buffer = output
                 self.assertEqual(main(), 0)
@@ -57,7 +78,7 @@ class ExploreRecovery(unittest.TestCase):
     def test_bytes_in_exploration_start_and_interrupted_verification(self):
         with tempfile.TemporaryDirectory() as tmp:
             request = make_trial(Path(tmp))
-            request["observation"]["screenshot"] = PNG
+            request["observation"] = device.observe(device.load_pilot(Path(tmp)), transport=self.transport)
             with patch("p0.verify_entry.run", side_effect=OSError("offline reader busy")):
                 state, calls = drive(request)
             self.assertEqual((state["status"], calls.count("appium_gesture")), ("pending", 1))
