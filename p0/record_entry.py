@@ -27,8 +27,6 @@ def write_json(path, value):
 
 def decoder(request):
     executable = request.get("ffmpeg") or os.environ.get("P0_FFMPEG") or shutil.which("ffmpeg")
-    if not executable and Path("D:/midscene/node_modules/@ffmpeg-installer/win32-x64/ffmpeg.exe").is_file():
-        executable = "D:/midscene/node_modules/@ffmpeg-installer/win32-x64/ffmpeg.exe"
     if not executable:
         raise ValueError("需要已安装的 FFmpeg 逐帧验证视频，请指定 ffmpeg 路径")
     return executable
@@ -119,10 +117,28 @@ class Simulation:
 def collect(request, pilot, directory, recording_id):
     video = directory / (recording_id + ".mp4")
     touch = directory / (recording_id + ".touch.json")
+    pilot_file = Path(request["root"]).resolve() / "pilot.json"
+    pilot_bytes = pilot_file.read_bytes()
+    if json.loads(pilot_bytes) != pilot:
+        raise ValueError("试点已变化，须重新核对本段绑定")
     pair = dict(schema="android-p0/touch-v1", recording_id=recording_id, evidence_kind=request["evidence_kind"],
-                serial=pilot["serial"], pilot={k:pilot.get(k) for k in ("goal","role","start_state","data")},
+                serial=pilot["serial"], pilot_sha256=hashlib.sha256(pilot_bytes).hexdigest(),
+                pilot={k:pilot.get(k) for k in ("package","version","apk_sha256","goal","role","start_state","data","success")},
                 state="partial", ready=False, valid_device_ms=None, video=None, raw_getevent="", anchors=[],
                 started_utc=datetime.now(timezone.utc).isoformat(), notices=[], reason="采集尚未完成")
+    previous_end = None
+    if request.get("previous_touch"):
+        previous_path = Path(request["previous_touch"]).resolve(strict=True)
+        if previous_path.parent.parent != directory.parent.resolve():
+            raise ValueError("上一段触点必须来自同一试点录制目录")
+        previous = json.loads(previous_path.read_text(encoding="utf-8"))
+        if (previous.get("schema") != pair["schema"] or previous.get("serial") != pair["serial"]
+                or previous.get("pilot_sha256") != pair["pilot_sha256"]
+                or previous_path.name != str(previous.get("recording_id")) + ".touch.json"):
+            raise ValueError("上一段编号、设备或试点绑定不符")
+        previous_end = (previous.get("valid_device_ms") or [None, None])[1]
+        pair["previous_segment"] = dict(recording_id=previous["recording_id"], reason=previous["reason"],
+                                        previous_end_ms=previous_end, gap_ms=None)
     write_json(touch, pair)
 
     def announce(message):
@@ -138,6 +154,8 @@ def collect(request, pilot, directory, recording_id):
     try:
         start = backend.start(pair)
         pair.update(ready=True, valid_device_ms=[start, start])
+        if previous_end is not None and start >= previous_end:
+            pair["previous_segment"]["gap_ms"] = start - previous_end
         write_json(touch, pair)
         announce("视频和目标触屏均已就绪，可以开始。结束后在本终端按 Ctrl+C。")
         reason = backend.monitor(pair, announce)
