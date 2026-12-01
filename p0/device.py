@@ -52,6 +52,16 @@ def save_pilot(root, pilot, *, evidence_kind="live"):
     if path.suffix.lower() != ".apk" or not path.is_file():
         raise ValueError("请选择 APK 安装文件")
     record.update(apk=str(path), apk_sha256=apk_digest(path), evidence_kind=evidence_kind)
+    if "goals" in pilot:
+        goals = pilot["goals"]
+        if not isinstance(goals, list) or not goals:
+            raise ValueError("请按演示顺序提供业务目标、终点控件和成功条件")
+        for goal in goals:
+            if (not isinstance(goal, dict) or goal.keys() - {"goal", "through_control", "success", "output", "previous_output"}
+                    or any(not isinstance(goal.get(k), str) or not goal[k].strip() for k in ("goal", "through_control"))
+                    or any(not isinstance(v, str) for v in goal.values())):
+                raise ValueError("目标需给出名称和终点控件，预期或前置产出可留待澄清")
+        record["goals"] = goals
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=root, delete=False, mode="w", encoding="utf-8") as file:
@@ -90,8 +100,8 @@ def adb(*args, timeout=30):
     return result.stdout
 
 
-def list_devices():
-    lines = adb("devices").decode().splitlines()
+def list_devices(transport=None):
+    lines = (transport or adb)("devices").decode().splitlines()
     return [parts[0] for line in lines if len(parts := line.split()) == 2 and parts[1] == "device"]
 
 
@@ -127,15 +137,15 @@ def check_start(pilot, observation):
     return differences
 
 
-def observe(pilot):
+def observe(pilot, *, transport=None):
     serial = pilot["serial"]
     package = pilot["package"]
     validate_package(package)
-    if serial not in list_devices():
+    if serial not in list_devices(transport):
         raise RuntimeError(f"目标设备未在线或未授权：{serial}")
 
     def run(*args):
-        return adb("-s", serial, *args)
+        return (transport or adb)("-s", serial, *args)
 
     def shell(*args):
         return run("shell", *args).decode("utf-8", "replace")

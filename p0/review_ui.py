@@ -1,10 +1,10 @@
 """Chinese handwritten template and two explicit review screens."""
 import json
+from pathlib import Path
 import sqlite3
 import tkinter as tk
 from tkinter import messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
-from pathlib import Path
 
 from .review import ReviewStore, questions
 
@@ -87,19 +87,21 @@ def mount(parent, root):
         view.pack(fill="both", expand=True)
         view.insert("1.0", render_review(case, full))
         view.configure(state="disabled")
-
+        identity = ttk.Frame(dialog)
+        identity.pack(fill="x")
+        ttk.Label(identity, text="本次评审人").pack(side="left")
+        reviewer = tk.StringVar()
+        ttk.Entry(identity, textvariable=reviewer).pack(side="left")
         pilot_path = Path(root) / "pilot.json"
-        pilot = json.loads(pilot_path.read_text("utf-8")) if pilot_path.exists() else {}
-        kind = "simulated" if pilot.get("evidence_kind") == "simulated" else "human"
-        reviewer = tk.StringVar(value="工作台评审人")
-        ttk.Label(dialog, text="确认来源：" + ("模拟" if kind == "simulated" else "人工") + "　确认人").pack()
-        ttk.Entry(dialog, textvariable=reviewer).pack()
+        simulated = pilot_path.is_file() and json.loads(pilot_path.read_text(encoding="utf-8")).get("evidence_kind") == "simulated"
+        source_kind = tk.StringVar(value="模拟评审" if simulated else "人工评审")
+        options = ("模拟评审",) if simulated else ("人工评审", "模拟评审")
+        ttk.Combobox(identity, state="readonly", textvariable=source_kind, values=options, width=12).pack(side="left")
 
         def confirm():
-            from .author_entry import run
-            result = run(dict(root=str(root), id=record["id"], version=record["version"],
-                              action="confirm_full" if full else "confirm_rules",
-                              reviewer=reviewer.get(), evidence_kind=kind))
+            action = store.finalize if full else store.confirm_rules
+            result = action(record["id"], record["version"], reviewer.get().strip(),
+                            "simulated" if source_kind.get() == "模拟评审" else "human")
             dialog.destroy()
             display(result)
 

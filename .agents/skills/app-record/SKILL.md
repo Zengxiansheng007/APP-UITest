@@ -1,9 +1,17 @@
 ---
 name: app-record
-description: 使用 APP 工作台记录绑定 Android 设备上的电脑操控或工程师明确要求的手机手录，收取同次录制原件、状态与可信区间。
+description: 使用 APP 工作台记录绑定 Android 设备上的电脑操控或工程师明确要求的手机手录，收取同次视频与触点。Use when recording, reopening, aligning or inspecting Android P0 manual actions.
 ---
 
 # APP 操作录制
+
+## Safety
+
+先核对串号、角色和数据范围。手机上“显示点按操作”原先关闭时，须在本段请求指明 `allow_temporary_show_touches: true` 才会临时开启；收尾回读原值。断线时根据收尾结果给出的原设备恢复命令处理。
+
+## Validation
+
+检查模拟或现场证据类型、两路就绪、末帧与末次实际抬起。另开段时可传同一试点的 `previous_touch`，新原件记录可信区间之间的间隔。
 
 先用 app-prepare 绑定试点，确认已登录和专用测试数据。口令和验证码应在演示前输入。按工程师指定的模式运行 `python -m p0 invoke app-record --request request.json`，或在工作台「项目 Skill」调用同名入口。
 

@@ -211,7 +211,7 @@ def begin(root, request):
     if active.exists():
         old = read_active(root)["handoff"]
         key, version = old["review_id"], old["version"]
-        if (root / "frozen").exists():
+        if (root / "frozen").exists() or (Path(old["publication"]["branch"]) / "tests/frozen").exists():
             raise ValueError("此试点已固化，无法重新交接")
         latest = store.get(key)
         if latest["version"] > version:
@@ -270,7 +270,7 @@ def publish(root, request):
                         if not path.is_relative_to(root / "recordings") or digest(path) != expected:
                             raise ValueError("已有交接的来源摘要不符")
                 return active
-            if (root / "frozen").exists() or old["version"] > version:
+            if (root / "frozen").exists() or (branch / "tests/frozen").exists() or old["version"] > version:
                 raise ValueError("已固化或选定版本已过期")
         proof = read(proof_path(root, key, version))
         candidates = {m + "_candidate": proof["sources"][m]["path"] for m in MODES}
@@ -357,7 +357,9 @@ def run(request):
     if action == "begin_review":
         return begin(root, request)
     if action == "publish":
-        return publish(root, request)
+        from .publication import publication_lock
+        with publication_lock(root):
+            return publish(root, request)
     if action == "open":
         return read_active(root)
     raise ValueError("请选择 compare、begin_review、publish 或 open")

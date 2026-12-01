@@ -20,7 +20,7 @@ def make_begin(preparation, handoff):
                 attribute="text", expected="SIM-A001", timeout_s=0, on_timeout="failed")
     return dict(root=preparation["root"], context=preparation["context"], observation=preparation["observation"],
                 action="begin", evidence_kind="simulated", review_id=handoff["review_id"],
-                version=handoff["version"], sessionId="SIM-01-session", plans=[plan])
+                version=handoff["version"], sessionId=preparation["observation"]["serial"] + "-session", plans=[plan])
 
 
 def make_trial(root):
@@ -31,9 +31,9 @@ def make_trial(root):
     if invoke("app-prepare", preparation)["result"]["status"] != "ready":
         raise ValueError("模拟起点不符")
     step = dict(action="点击 SIM-A001 订单行", expected="详情显示 SIM-A001",
-                data_refs=["编号"], source="隔离的 #7 单步样本")
+                data_refs=["编号", "角色"], source="隔离的 #7 单步样本")
     case = dict(title="查看指定订单详情", role="查询员", preconditions="已登录订单列表",
-                data={"编号": "SIM-A001"}, source=step["source"], steps=[step])
+                data={"编号": "SIM-A001", "角色": "查询员"}, source=step["source"], steps=[step])
     store = ReviewStore(root)
     key = store.create(case)
     store.confirm_rules(key, 1, "模拟规则评审", "simulated")
@@ -60,6 +60,10 @@ def xml(resource, value):
 
 
 def result_for(tool, args, tapped, fault):
+    if tool == "appium_mobile_device_info" and args["action"] == "info":
+        if fault == "unknown-device":
+            return {"model": "模拟 Android"}
+        return {"serial": "SIM-01" if args["sessionId"] == "SIM-01-session" and fault != "other-device" else "SIM-02"}
     if tool == "appium_get_page_source":
         raw = xml(DETAIL, "SIM-WRONG" if fault == "mismatch" else "SIM-A001") if tapped else xml(ROW, "SIM-A001")
         if fault == "ambiguous" and not tapped:
@@ -107,7 +111,8 @@ def drive(request, fault=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("empty_directory", type=Path)
-    parser.add_argument("--fault", choices=["mismatch", "missing", "ambiguous", "permission", "delayed"])
+    parser.add_argument("--fault", choices=["mismatch", "missing", "ambiguous", "permission", "delayed",
+                                           "other-device", "unknown-device"])
     args = parser.parse_args()
     request = make_trial(args.empty_directory)
     if args.fault == "delayed":

@@ -72,7 +72,23 @@ def start_step(trace):
     result = dict(status="pending", expected=plan["expected"], actual=None, object=None,
                   action_state="not-sent", before=None, evidence=None, reason="")
     trace["steps"].append(dict(index=index+1, plan=plan, reviewed=reviewed, result=result))
-    source(trace, "before")
+    if index == 0:
+        issue(trace, "identity", "appium_mobile_device_info", action="info")
+    else:
+        source(trace, "before")
+
+
+def published_expected(release, step):
+    assertion, = step["postconditions"]
+    kind, _, key = assertion["expected_ref"].partition(":")
+    if (assertion["operator"], kind) == ("equals", "parameter"):
+        binding, = (b for b in release["source"]["parameter_bindings"] if b["parameter_id"] == key)
+        return release["data"]["parameters"][binding["label"]]
+    if (assertion["operator"], kind, key) == ("visible", "state", step["step_id"]):
+        state = release["data"]["expected_defaults"][key]
+        # The order detail templates also support taps with no input parameter.
+        return state.removeprefix("详情显示 ")
+    raise ValueError("已发布断言缺少可解析的读值，请回双评审")
 
 
 def begin(request, root, release):
@@ -84,17 +100,17 @@ def begin(request, root, release):
     plans = request["plans"]
     if len(plans) != len(case["steps"]) or not plans:
         raise ValueError("请按定稿提供逐步计划")
-    for reviewed, plan in zip(case["steps"], plans):
+    for reviewed, published, plan in zip(case["steps"], release["source"]["steps"], plans):
         validate(plan)
         expected = plan["expected"]
         data = [case["data"][key] for key in reviewed["data_refs"]]
-        if not expected or (expected not in reviewed["expected"] and expected not in data):
+        if not expected or expected != published_expected(release, published):
             raise ValueError("预期变化请返回双评审（规则与全文）")
         if plan["action"] == "input" and plan.get("value") not in data:
             raise ValueError("输入与已评审数据不符")
-    session = request["sessionId"]
+    session = request.get("sessionId")
     if not isinstance(session, str) or not session.strip():
-        raise ValueError("需先在绑定的 Android 设备建立 Appium 会话")
+        return dict(status="blocked", route="app-prepare", differences=["需先在绑定设备建立 Appium 会话"])
     folder = root / "explorations" / uuid4().hex
     folder.mkdir(parents=True)
     trace = dict(status="running", formal=True, evidence_kind=preparation["evidence_kind"],
@@ -119,7 +135,17 @@ def advance(folder, trace, value):
     phase = trace["phase"]
     step = active_step(trace)
     plan, result = step["plan"], step["result"]
-    if phase in ("before", "after"):
+    if phase == "identity":
+        identity = value if isinstance(value, dict) else {}
+        identifiers = [identity[key] for key in ("udid", "serial", "serialNumber", "realDeviceSerial")
+                       if isinstance(identity.get(key), str) and identity[key]]
+        trace["identity_check"] = dict(sessionId=trace["session"], expected_serial=trace["pilot"]["serial"],
+                                       observed_serials=identifiers)
+        if not identifiers or any(identifier != trace["pilot"]["serial"] for identifier in identifiers):
+            raise ObservationGap("Appium 会话未返回与试点设备一致的序列号")
+        trace["session_device"] = dict(sessionId=trace["session"], serial=identifiers[0])
+        source(trace, "before")
+    elif phase in ("before", "after"):
         raw = value.get("source") if isinstance(value, dict) else value
         if not isinstance(raw, str):
             raise ObservationGap("缺少当次原始控件树")
@@ -207,6 +233,8 @@ def run(request: dict) -> dict:
             step = active_step(trace)
             result = step["result"]
             action = request["action"]
+            if not trace.get("session_device") and (trace.get("phase") != "identity" or action != "reply"):
+                raise ValueError("请回 app-prepare 核对本次 Appium 会话与设备序列号")
             if action == "refine":
                 if result["action_state"] != "not-sent" or trace["status"] not in ("pending", "running"):
                     raise ValueError("已发出动作时只可复查断言")
@@ -253,7 +281,10 @@ def run(request: dict) -> dict:
                     advance(folder, trace, payload(request["receipt"]))
                 except (ObservationGap, ET.ParseError) as exc:
                     result.update(status="pending", reason=str(exc), actual=None)
-                    trace.update(status="pending", route="app-prepare" if result["action_state"] == "uncertain" else "observe")
+                    if trace["phase"] == "identity":
+                        trace.update(status="blocked", route="app-prepare")
+                    else:
+                        trace.update(status="pending", route="app-prepare" if result["action_state"] == "uncertain" else "observe")
             else:
                 raise ValueError("支持 begin、reply、recheck、propose、refine")
             return persist(folder, trace)
