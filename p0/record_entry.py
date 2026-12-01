@@ -178,6 +178,9 @@ def collect(request, pilot, directory, recording_id):
 
 
 def run(request):
+    if request.get("action") == "align":
+        from .alignment import align
+        return align(request)
     if request.get("mode") == "computer":
         from .computer_entry import run as computer_run
         return computer_run(request)
