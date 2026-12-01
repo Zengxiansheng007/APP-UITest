@@ -15,6 +15,8 @@ description: 从完整手写 P0 或平台分支交来的候选编写中文功能
 
 ## Validation
 
+电脑录制先在同一 root 用 app-record 的 open 操作重开。转写请求包含 `action=transcribe`、`branch=android-appium`、`mode=computer` 和返回的 recording 相对目录。按 steps 中的 source 重开事件并核对发送时间及前后 PNG。可在同一请求中加入 `"annotations":{"1":{"action":"点按 SIM-A001 订单行","expected":"详情显示 SIM-A001"}}`（模拟试点示例）。gap 提示补录时回到录制，提示澄清时保留问题。候选保存为本录制目录内的 candidate.json。
+
 在项目根目录执行 `python -m unittest discover -s tests -p test_author_entry.py` 验证入口。CLI 的非零退出或澄清问题均须处理后再继续。
 
 ## Safety
