@@ -1,5 +1,6 @@
 """Chinese handwritten template and two explicit review screens."""
 import json
+from pathlib import Path
 import sqlite3
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -86,10 +87,21 @@ def mount(parent, root):
         view.pack(fill="both", expand=True)
         view.insert("1.0", render_review(case, full))
         view.configure(state="disabled")
+        identity = ttk.Frame(dialog)
+        identity.pack(fill="x")
+        ttk.Label(identity, text="本次评审人").pack(side="left")
+        reviewer = tk.StringVar()
+        ttk.Entry(identity, textvariable=reviewer).pack(side="left")
+        pilot_path = Path(root) / "pilot.json"
+        simulated = pilot_path.is_file() and json.loads(pilot_path.read_text(encoding="utf-8")).get("evidence_kind") == "simulated"
+        source_kind = tk.StringVar(value="模拟评审" if simulated else "人工评审")
+        options = ("模拟评审",) if simulated else ("人工评审", "模拟评审")
+        ttk.Combobox(identity, state="readonly", textvariable=source_kind, values=options, width=12).pack(side="left")
 
         def confirm():
             action = store.finalize if full else store.confirm_rules
-            result = action(record["id"], record["version"])
+            result = action(record["id"], record["version"], reviewer.get().strip(),
+                            "simulated" if source_kind.get() == "模拟评审" else "human")
             dialog.destroy()
             display(result)
 
