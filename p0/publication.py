@@ -26,6 +26,10 @@ def read_active(root):
     if digest(manifest_path) != binding["manifest_sha256"]:
         raise ValueError("当前生效清单已被替换或损坏")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if "handoff_sha256" in manifest:
+        reviewed = {k: v for k, v in handoff.items() if k != "publication"}
+        if case_digest(reviewed) != manifest["handoff_sha256"]:
+            raise ValueError("候选对照、裁决或评审回执与已发布清单不符")
     for key in ("review_id", "version", "pilot_sha256"):
         if handoff[key] != manifest[key]:
             raise ValueError("所选用例、版本或试点与发布清单不符")
