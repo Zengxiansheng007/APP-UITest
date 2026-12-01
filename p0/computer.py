@@ -1,0 +1,177 @@
+"""Computer-driven Android recording with per-event local evidence."""
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+from tempfile import NamedTemporaryFile
+import time
+from uuid import uuid4
+
+from .device import adb
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write(path, data):
+    with NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as stream:
+        temp = Path(stream.name)
+        json.dump(data, stream, ensure_ascii=False, indent=2)
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+class AdbScreen:
+    def __init__(self, serial):
+        self.serial = serial
+
+    def capture(self):
+        data = adb("-s", self.serial, "exec-out", "screencap", "-p")
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("设备没有返回 PNG 画面")
+        return data
+
+    def tap(self, x, y):
+        adb("-s", self.serial, "shell", "input", "tap", str(x), str(y))
+
+    def input_text(self, text):
+        if not text.isascii() or not text.isprintable() or "%s" in text:
+            raise ValueError("ADB 文本输入仅支持可打印 ASCII，原文中不能含 %s")
+        adb("-s", self.serial, "shell", "input", "text", shlex.quote(text.replace(" ", "%s")))
+
+
+class ComputerRecording:
+    def __init__(self, folder, screen=None):
+        self.folder = Path(folder)
+        self.screen = screen
+
+    @classmethod
+    def start(cls, root, screen=None):
+        raw = (Path(root) / "pilot.json").read_bytes()
+        pilot = json.loads(raw)
+        folder = Path(root) / "recordings" / ("computer-" + uuid4().hex)
+        folder.mkdir(parents=True)
+        write(folder / "computer.json", dict(pilot=pilot, started=now(), stopped=None, event_count=0,
+                                             pilot_sha256=hashlib.sha256(raw).hexdigest()))
+        return cls(folder, screen or AdbScreen(pilot["serial"]))
+
+    @classmethod
+    def open(cls, folder):
+        read(Path(folder) / "computer.json")
+        return cls(folder)
+
+    def _record(self, kind, value, send):
+        meta_path = self.folder / "computer.json"
+        meta = read(meta_path)
+        if self.screen is None or meta["stopped"]:
+            raise ValueError("请先开始新的录制")
+        i = meta["event_count"] + 1
+        meta["event_count"] = i
+        write(meta_path, meta)
+        stem = f"event-{i:04d}"
+        path = self.folder / (stem + ".json")
+        event = dict(kind=kind, value=value, started=now(), before="", after="", status="pending")
+        write(path, event)
+        try:
+            if send is not None:
+                for phase in ("before", "after"):
+                    if phase == "after":
+                        send()
+                        event["sent"] = now()
+                        write(path, event)
+                        time.sleep(0.25)
+                    frame = self.folder / f"{stem}-{phase}.png"
+                    frame.write_bytes(self.screen.capture())
+                    event[phase] = frame.name
+                    write(path, event)
+                event["status"] = "sent"
+            else:
+                event["status"] = "missing"
+        except Exception as exc:
+            event["status"] = "interrupted"
+            event["error"] = str(exc)
+            raise
+        finally:
+            event["finished"] = now()
+            write(path, event)
+        return path
+
+    def tap(self, x, y):
+        if type(x) is not int or type(y) is not int or min(x, y) < 0:
+            raise ValueError("请使用设备画面中的整数坐标")
+        return self._record("tap", [x, y], lambda: self.screen.tap(x, y))
+
+    def input_text(self, text):
+        if not isinstance(text, str) or not text:
+            raise ValueError("请填写输入值")
+        return self._record("input", text, lambda: self.screen.input_text(text))
+
+    def missing(self, description):
+        return self._record("missing", description, None)
+
+    def stop(self):
+        path = self.folder / "computer.json"
+        meta = read(path)
+        if not meta["stopped"]:
+            meta["stopped"] = now()
+            write(path, meta)
+        self.screen = None
+
+    def transcribe(self, annotations=None):
+        meta = read(self.folder / "computer.json")
+        if not meta["stopped"]:
+            raise ValueError("请先停止并保存录制")
+        paths = [self.folder / f"event-{i:04d}.json" for i in range(1, meta["event_count"] + 1)]
+        if not paths:
+            raise ValueError("本次未录到关键操作，请补录")
+        notes_path = self.folder / "annotations.json"
+        notes = read(notes_path) if notes_path.exists() else {}
+        if annotations:
+            for index, fields in annotations.items():
+                if not 1 <= int(index) <= len(paths):
+                    raise ValueError("步骤序号超出本次录制范围")
+                notes[str(index)] = {**notes.get(str(index), {}), **fields}
+            write(notes_path, notes)
+        steps, case_steps = [], []
+        pilot = meta["pilot"]
+        data = {"试点数据": pilot["data"]}
+        for index, path in enumerate(paths, 1):
+            event = read(path) if path.is_file() else dict(status="missing", kind="missing", value="事件文件缺失")
+            kind, value = event["kind"], event["value"]
+            note = notes.get(str(index), {})
+            default = f"点按画面坐标 {value}" if kind == "tap" else (
+                f"输入 {value}" if kind == "input" else str(value))
+            action = note.get("action", "").strip() or default
+            expected = note.get("expected", "").strip()
+            gap = ""
+            if event["status"] != "sent" or not all(
+                event.get(key) and (self.folder / event[key]).is_file() for key in ("before", "after")
+            ):
+                gap = "请补录该段关键操作或缺失画面"
+            elif not expected:
+                gap = "请澄清本步业务成功条件"
+            source = path.relative_to(self.folder.parent.parent).as_posix()
+            entry = dict(action=action, input=value if kind == "input" else "",
+                         expected=expected, source=source, gap=gap)
+            steps.append(entry)
+            refs = []
+            if kind == "input":
+                key = f"步骤{index}输入"
+                data[key] = value
+                refs.append(key)
+            case_steps.append(dict(action=action, expected=expected, source=source, data_refs=refs))
+        case = dict(title=pilot["goal"], role=pilot["role"], preconditions=pilot["start_state"],
+                    source=f"recordings/{self.folder.name}/computer.json", data=data, steps=case_steps)
+        result = dict(mode="computer", pilot_sha256=meta["pilot_sha256"], case=case, steps=steps)
+        write(self.folder / "candidate.json", result)
+        return result
+
