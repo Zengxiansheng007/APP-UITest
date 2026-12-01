@@ -1,6 +1,8 @@
 """Review physical-phone gestures against that demonstration's own frames."""
 import json
 from pathlib import Path
+from queue import Empty, Queue
+from threading import Thread
 import tkinter as tk
 from tkinter import filedialog, ttk
 
@@ -112,6 +114,52 @@ def mount(parent, root):
             raise ValueError("尚未收到收尾结果，请查看录制终端")
         status.set(current_result.read_text(encoding="utf-8"))
 
+    def open_pair():
+        video = filedialog.askopenfilename(parent=panel, initialdir=root / "recordings",
+                                            filetypes=[("原生录屏", "*.mp4")])
+        if not video:
+            return
+        touch = Path(video).with_suffix(".touch.json")
+        if not touch.is_file():
+            selected = filedialog.askopenfilename(parent=panel, initialdir=Path(video).parent,
+                                                  filetypes=[("同次被动触点", "*.touch.json")])
+            if not selected:
+                return
+            touch = Path(selected)
+        request = dict(root=str(root), action="transcribe", branch="android-appium", mode="finger",
+                       video=video, touch=str(touch))
+        mailbox = Queue()
+        button.configure(state="disabled")
+        status.set("正在核对同次原件并转写中文候选")
+
+        def transcribe():
+            try:
+                mailbox.put(invoke("test-case-authoring", request))
+            except Exception as exc:
+                mailbox.put(dict(status="invalid", reason=str(exc)))
+
+        def receive():
+            try:
+                response = mailbox.get_nowait()
+            except Empty:
+                panel.after(150, receive)
+                return
+            button.configure(state="normal")
+            if response["status"] != "returned":
+                status.set(response["reason"])
+                return
+            result = response["result"]
+            view = tk.Toplevel(panel)
+            view.title("手机手录 · 中文候选及来源")
+            text = tk.Text(view, width=95, height=32, wrap="word")
+            text.pack(fill="both", expand=True)
+            text.insert("1.0", json.dumps(result, ensure_ascii=False, indent=2))
+            text.configure(state="disabled")
+            status.set("已打开本次转写结果，可核对触点编号、视频时段及待澄清项。")
+
+        Thread(target=transcribe, daemon=True).start()
+        panel.after(150, receive)
+
     def choose():
         file = filedialog.askopenfilename(parent=panel, initialdir=root / "recordings",
                                           filetypes=[("手指录制清单", "recording.json")])
@@ -157,6 +205,8 @@ def mount(parent, root):
     table.bind("<<ListboxSelect>>", guarded(select_step))
     for name, fn in (("在可见终端开始手录", begin), ("查看收尾结果", show_receipt), ("打开历史画面录制", choose)):
         ttk.Button(toolbar, text=name, command=guarded(fn)).pack(side="left")
+    button = ttk.Button(toolbar, text="打开双原件并转写", command=guarded(open_pair))
+    button.pack(side="left")
     buttons = ttk.Frame(panel)
     buttons.pack(anchor="w")
     for name, fn in (("添加步骤", change), ("保存选中步骤修改", lambda: change(True))):

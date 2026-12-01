@@ -23,18 +23,32 @@ def translate(case, to_chinese):
     return result
 
 
+def human_view(case):
+    """Four business columns shared by full review and the released branch."""
+    def cell(value):
+        return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\n", "<br>")
+
+    rows = ["| 序号 | 操作 | 参数/数据 | 预期结果 |", "|---|---|---|---|"]
+    for index, step in enumerate(case["steps"], 1):
+        data = "，".join(f"{ref} = {case['data'][ref]}" for ref in step["data_refs"])
+        rows.append("| " + " | ".join(map(cell, (index, step["action"], data, step["expected"]))) + " |")
+    return "\n".join(rows)
+
+
 def render_review(case, full):
     lines = [case["title"]]
     if full:
         lines.extend((f"角色　{case['role']}", f"前置条件　{case['preconditions']}",
                       f"材料来源　{case['source']}", "测试数据"))
         lines.extend(f"  {k} = {v}" for k, v in case["data"].items())
+        lines.extend(("", human_view(case)))
     for index, step in enumerate(case["steps"], 1):
-        lines.extend(("", f"步骤 {index}　{step['action']}", f"成功条件　{step['expected']}"))
-        for ref in step["data_refs"]:
-            lines.append(f"引用数据　{ref} = {case['data'][ref]}")
         if full:
-            lines.append(f"步骤来源　{step['source']}")
+            lines.append(f"步骤 {index} 来源　{step['source']}")
             for claim in step.get("expected_sources", []):
                 lines.append(f"预期依据　{claim['source']}　{claim['expected']}")
+        else:
+            lines.extend(("", f"步骤 {index}　{step['action']}", f"成功条件　{step['expected']}"))
+            for ref in step["data_refs"]:
+                lines.append(f"引用数据　{ref} = {case['data'][ref]}")
     return "\n".join(lines)
