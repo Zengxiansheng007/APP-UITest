@@ -1,0 +1,61 @@
+{
+  "owner": "app-uitest",
+  "version": "1.1.0",
+  "entries": {
+    "app-prepare": {
+      "module": "prepare_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/app-prepare/SKILL.md"
+    },
+    "app-record": {
+      "module": "record_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/app-record/SKILL.md"
+    },
+    "app-handoff": {
+      "module": "handoff_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/app-handoff/SKILL.md"
+    },
+    "app-explore": {
+      "module": "explore_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/app-explore/SKILL.md"
+    },
+    "app-evidence": {
+      "module": "evidence_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/app-evidence/SKILL.md"
+    },
+    "app-verify": {
+      "module": "verify_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/app-verify/SKILL.md"
+    },
+    "app-report": {
+      "module": "report_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/app-report/SKILL.md"
+    },
+    "app-script-build": {
+      "module": "build_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/app-script-build/SKILL.md"
+    },
+    "app-replay": {
+      "module": "replay_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/app-replay/SKILL.md"
+    },
+    "test-case-authoring": {
+      "module": "author_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/test-case-authoring/SKILL.md"
+    },
+    "test-point-discovery": {
+      "module": "points_entry",
+      "version": "1.1.0",
+      "skill": ".agents/skills/test-point-discovery/SKILL.md"
+    }
+  }
+}
