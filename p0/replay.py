@@ -124,8 +124,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--confirm-start", action="store_true")
+    parser.add_argument("--override", nargs=2, metavar=("STEP", "EXPECTED"),
+                        help="在独立运行副本中覆盖一个步骤的预期")
     args = parser.parse_args()
-    report = replay(args.root, args.confirm_start)
+    try:
+        override = (int(args.override[0]), args.override[1]) if args.override else None
+        report = replay(args.root, args.confirm_start, override)
+    except (ValueError, OSError) as exc:
+        parser.exit(2, f"{exc}\n")
     print(report)
     return 0 if load(report)["status"] == "passed" else 1
 
