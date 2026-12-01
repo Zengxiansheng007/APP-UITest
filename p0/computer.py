@@ -55,6 +55,8 @@ class ComputerRecording:
     def start(cls, root, screen=None):
         raw = (Path(root) / "pilot.json").read_bytes()
         pilot = json.loads(raw)
+        if pilot.get("evidence_kind") == "simulated" and screen is None:
+            raise ValueError("模拟试点需要通过 app-record 提供模拟画面")
         folder = Path(root) / "recordings" / ("computer-" + uuid4().hex)
         folder.mkdir(parents=True)
         write(folder / "computer.json", dict(pilot=pilot, started=now(), stopped=None, event_count=0,
@@ -89,6 +91,8 @@ class ComputerRecording:
                     frame = self.folder / f"{stem}-{phase}.png"
                     frame.write_bytes(self.screen.capture())
                     event[phase] = frame.name
+                    if hasattr(self.screen, "observation"):
+                        event["observed_" + phase] = self.screen.observation()
                     write(path, event)
                 event["status"] = "sent"
             else:
@@ -151,7 +155,8 @@ class ComputerRecording:
             expected = note.get("expected", "").strip()
             gap = ""
             if event["status"] != "sent" or not all(
-                event.get(key) and (self.folder / event[key]).is_file() for key in ("before", "after")
+                event.get(key) == f"{path.stem}-{key}.png" and (self.folder / event[key]).is_file()
+                for key in ("before", "after")
             ):
                 gap = "请补录该段关键操作或缺失画面"
             elif not expected:
@@ -168,6 +173,7 @@ class ComputerRecording:
             case_steps.append(dict(action=action, expected=expected, source=source, data_refs=refs))
         case = dict(title=pilot["goal"], role=pilot["role"], preconditions=pilot["start_state"],
                     source=f"recordings/{self.folder.name}/computer.json", data=data, steps=case_steps)
-        result = dict(mode="computer", pilot_sha256=meta["pilot_sha256"], case=case, steps=steps)
+        result = dict(mode="computer", evidence_kind=pilot.get("evidence_kind", "live"),
+                      pilot_sha256=meta["pilot_sha256"], case=case, steps=steps)
         write(self.folder / "candidate.json", result)
         return result

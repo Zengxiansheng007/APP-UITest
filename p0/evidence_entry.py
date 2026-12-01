@@ -79,7 +79,8 @@ def run(request: dict) -> dict:
                             artifacts=artifacts, missing=missing, source=sources.get(index)))
     start_image = (data.get("start") or {}).get("screenshot")
     return dict(kind=kind, attempt=attempt, review_id=case_id, version=version,
-                report=str(report), steps=entries, start_screenshot=artifact(folder, start_image, (".png",)))
+                package=(data.get("pilot") or {}).get("package"), report=str(report), steps=entries,
+                start_screenshot=artifact(folder, start_image, (".png",)))
 
 
 def main():
