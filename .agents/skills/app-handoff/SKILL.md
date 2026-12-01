@@ -17,6 +17,10 @@ description: 对照同一 Android 试点的电脑操控和手机手录候选，�
 
 两端多步过程存在业务疑问时，一次集中澄清，在 compare 和 begin_review 中提交相同的 step_rules。例如 `{"finger":[{"step":1,"expected":"显示查询框","source":"模拟规则确认记录 Q1"}]}`。电脑端使用 computer 数组。逐条核对问题来源并填写预期，动作或原帧缺失时补录。选择转写返回的精确修订路径并保留原候选。发布会从两端原材料和记录的规则重新核验。
 
+当自然语言规则描述业务效果时，可在每个来源的 step_rules 项中增加 `"signal":{"attribute":"text","data_ref":"试点数据"}`。data_ref 须为该步骤引用的已定稿测试数据名。精确常量可写为 `"signal":{"attribute":"checked","value":"true"}`。绑定沿用此条澄清的 source。两次评审均显示该属性、精确值或数据引用以及来源。手写用例的步骤可填写「读值绑定」，内容采用相同字段并增加 source。
+
+若自由文本无法按原有发布规则取得预期，请在对应候选补充有来源的绑定，重新 begin_review，依次确认规则、全文并发布新版。四列全文保留原业务措辞，source-case 的步骤 binding_ref 记录属性，postconditions 的 expected_ref 指向同版参数或步骤精确预期。
+
 使用已安装的 FFmpeg，运行 `python -m unittest discover -s tests -p test_handoff_entry.py`。用 open 重读已发布清单和文件摘要，核对版本、触点编号、分支数据及中文四列表格。
 
 ## Safety

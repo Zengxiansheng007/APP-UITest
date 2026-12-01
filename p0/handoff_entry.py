@@ -126,7 +126,8 @@ def apply_rules(source, rules):
     if not isinstance(rules, list):
         raise ValueError("业务澄清须逐项提供步骤、预期与来源")
     for rule in rules:
-        if (not isinstance(rule, dict) or rule.keys() != {"step", "expected", "source"}
+        if (not isinstance(rule, dict) or rule.keys() - {"step", "expected", "source", "signal"}
+                or not {"step", "expected", "source"} <= rule.keys()
                 or type(rule["step"]) != int or not 1 <= rule["step"] <= len(source["steps"])
                 or rule["step"] in seen or not present(rule["source"]) or not present(rule["expected"])):
             raise ValueError("业务澄清须定位唯一的步骤和依据")
@@ -135,6 +136,11 @@ def apply_rules(source, rules):
         step, entry = source["steps"][index], case["steps"][index]
         if step["expected"] and step["expected"] != rule["expected"]:
             raise ValueError("已有预期与澄清不符，请保留原件并修订转写")
+        if "signal" in rule:
+            signal = rule["signal"]
+            if not isinstance(signal, dict) or "source" in signal:
+                raise ValueError("读值绑定应沿用本条业务澄清的来源")
+            step["signal"] = entry["signal"] = dict(signal, source=rule["source"])
         claim = dict(expected=rule["expected"], source=rule["source"])
         entry["expected_sources"] = [*entry.get("expected_sources", []), claim]
         step.update(expected=rule["expected"], expected_sources=entry["expected_sources"])
@@ -190,6 +196,8 @@ def compare(root, request):
     rows = []
     for i, (a, b) in enumerate(zip_longest(computer["steps"], finger["steps"]), 1):
         differences = [k for k in (*FIELDS,"business_data") if a is None or b is None or a[k] != b[k]]
+        if a and b and a.get("signal") != b.get("signal"):
+            differences.append("signal")
         rows.append(dict(step=i, computer=a, finger=b, differences=differences))
     return dict(sources=sources, rows=rows, pilot_sha256=binding, **({"step_rules":rules} if rules else {}))
 
@@ -253,7 +261,8 @@ def apply_reviewed_data(report, revised, reason):
         raise ValueError("业务动作或规则已有变化，请重新对照对应候选")
     pattern = re.compile("|".join(re.escape(v) for v in sorted(replacements, key=len, reverse=True)))
     for before, after in zip(source["steps"], revised["steps"]):
-        if (before["source"] != after["source"] or before["data_refs"] != after["data_refs"]
+        if (before.get("signal") != after.get("signal")
+                or before["source"] != after["source"] or before["data_refs"] != after["data_refs"]
                 or any(after[k] != pattern.sub(lambda m: replacements[m.group()], before[k])
                        for k in ("action","expected"))):
             raise ValueError("数据修订须沿用已有步骤和规则，只能替换业务数据")

@@ -84,11 +84,20 @@ def published_expected(release, step):
     if (assertion["operator"], kind) == ("equals", "parameter"):
         binding, = (b for b in release["source"]["parameter_bindings"] if b["parameter_id"] == key)
         return release["data"]["parameters"][binding["label"]]
+    if (assertion["operator"], kind, key) == ("equals", "test-data", "/expected_defaults/" + step["step_id"]):
+        return release["data"]["expected_defaults"][step["step_id"]]
     if (assertion["operator"], kind, key) == ("visible", "state", step["step_id"]):
         state = release["data"]["expected_defaults"][key]
         # The order detail templates also support taps with no input parameter.
         return state.removeprefix("详情显示 ")
     raise ValueError("已发布断言缺少可解析的读值，请回双评审")
+
+
+def matches_publication(release, step, plan):
+    attribute = step.get("binding_ref")
+    return ((attribute is None or attribute == "android-attribute:" + plan["attribute"])
+            and plan["expected"] == published_expected(release, step)
+            and (attribute is not None or bool(plan["expected"])))
 
 
 def begin(request, root, release):
@@ -102,10 +111,9 @@ def begin(request, root, release):
         raise ValueError("请按定稿提供逐步计划")
     for reviewed, published, plan in zip(case["steps"], release["source"]["steps"], plans):
         validate(plan)
-        expected = plan["expected"]
         data = [case["data"][key] for key in reviewed["data_refs"]]
-        if not expected or expected != published_expected(release, published):
-            raise ValueError("预期变化请返回双评审（规则与全文）")
+        if not matches_publication(release, published, plan):
+            raise ValueError("读值属性或预期与定稿不符，请补充有来源的读值绑定并返回双评审（规则与全文）")
         if plan["action"] == "input" and plan.get("value") not in data:
             raise ValueError("输入与已评审数据不符")
     session = request.get("sessionId")

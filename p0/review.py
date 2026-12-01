@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
+from .explore import READABLE
+
 
 def present(value):
     return isinstance(value, str) and bool(value.strip())
@@ -55,6 +57,18 @@ def questions(case):
             issues.append(prefix + "请填写引用的数据名列表，无引用时填 []")
         else:
             issues.extend(prefix + f"请补充引用的数据「{ref}」" for ref in refs if ref not in data)
+        if "signal" in step:
+            signal = step["signal"]
+            if (not isinstance(signal, dict)
+                    or signal.keys() not in ({"attribute", "source", "value"}, {"attribute", "source", "data_ref"})
+                    or not present(signal.get("attribute")) or signal["attribute"] not in READABLE
+                    or not present(signal.get("source"))):
+                issues.append(prefix + "请提供可读属性、核对来源及唯一的精确值或数据引用")
+            elif "value" in signal and not isinstance(signal["value"], str):
+                issues.append(prefix + "属性精确值须为字符串")
+            elif "data_ref" in signal and (not present(signal["data_ref"]) or signal["data_ref"] not in data
+                                           or not isinstance(refs, list) or signal["data_ref"] not in refs):
+                issues.append(prefix + "请绑定本步骤引用的测试数据名")
     return issues
 
 
