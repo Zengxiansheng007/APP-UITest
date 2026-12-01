@@ -58,7 +58,7 @@ def write_events(path, contacts):
             stream.write(f"[ {stamp / 1000:.6f}] EV_SYN  SYN_REPORT  00000000\n")
 
 
-def generate(directory, ffmpeg, core=False, font=None):
+def generate(directory, ffmpeg, core=False, font=None, two_goals=False):
     directory = Path(directory).resolve()
     font = Path(font or Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/arial.ttf").resolve(strict=True)
     if not font.name.replace(".", "").replace("-", "").isalnum():
@@ -68,12 +68,16 @@ def generate(directory, ffmpeg, core=False, font=None):
     # The single-goal variant selects a visible order by its public test identifier.
     visuals = [(5, 80, 8), (68, 80, 133), (109, 80, 8)] if core else VISUAL
     contacts = [CONTACTS[i] for i in (0, 7, 11)] if core else CONTACTS
+    if two_goals:
+        visuals = [VISUAL[i] for i in (0, 1, 9, 14)]
+        contacts = [CONTACTS[i] for i in (0, 1, 7, 11)]
     labels = {"search": "SEARCH", "left": "PREV", "right": "NEXT",
               "order": "SIM-A001", "list": "LIST", "calibration": "SYNC"}
     filters = []
     for name, (left, top, right, bottom) in CONTROLS.items():
-        filters.append(f"drawbox=x={left}:y={top}:w={right-left}:h={bottom-top}:color=blue:t=2")
-        filters.append(f"drawtext=fontfile={font.name}:text={labels[name]}:fontcolor=black:fontsize=10:x={left+3}:y={top+2}")
+        visibility = ":enable='gte(n,15)'" if two_goals and name == "order" else ""
+        filters.append(f"drawbox=x={left}:y={top}:w={right-left}:h={bottom-top}:color=blue:t=2{visibility}")
+        filters.append(f"drawtext=fontfile={font.name}:text={labels[name]}:fontcolor=black:fontsize=10:x={left+3}:y={top+2}{visibility}")
     filters.append(f"drawtext=fontfile={font.name}:text=DETAIL-SIM-A001:fontcolor=black:fontsize=12:x=15:y=150:enable='gte(n,69)'")
     for frame, x, y in visuals:
         filters.append(f"drawbox=x={x-2}:y={y-2}:w=5:h=5:color=red:t=fill:enable='eq(n,{frame})'")

@@ -13,6 +13,12 @@ def run(request: dict) -> dict:
     action = request.get("action")
     if action == "template":
         return translate(TEMPLATE, True)
+    if action == "transcribe" and request.get("branch") == "android-appium":
+        if request.get("mode") == "finger":
+            from .pair_author import transcribe
+            return transcribe(request)
+        if request.get("mode") != "computer":
+            raise ValueError("支持 APP-UITest 保存的电脑录制或同次手机视频与触点原件；独立 Inspector 代码不可转写")
     if not present(request.get("root")):
         raise ValueError("请指定评审工作目录 root")
     branch = request.get("branch", "handwritten")

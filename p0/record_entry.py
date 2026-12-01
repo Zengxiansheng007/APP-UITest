@@ -127,6 +127,8 @@ def collect(request, pilot, directory, recording_id):
                 state="partial", ready=False, valid_device_ms=None, video=None, raw_getevent="", anchors=[],
                 started_utc=datetime.now(timezone.utc).isoformat(), notices=[], reason="采集尚未完成")
     previous_end = None
+    if "goals" in pilot:
+        pair["pilot"]["goals"] = pilot["goals"]  # Preserve optional goal boundaries in the two-file recording.
     if request.get("previous_touch"):
         previous_path = Path(request["previous_touch"]).resolve(strict=True)
         if previous_path.parent.parent != directory.parent.resolve():

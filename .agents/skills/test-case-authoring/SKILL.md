@@ -5,7 +5,7 @@ description: 从完整手写 P0 或平台分支交来的候选编写中文功能
 
 # 用例编写
 
-从项目根目录运行 `python -m p0.author_entry 请求.json`。使用项目的 Python 3.11 和可写评审目录。所有输入、结果均为 JSON，CLI 接受 UTF-8 文件。先将请求中的 root 指向本次评审的存储目录，后续沿用。
+从项目根目录运行 `python -m p0 invoke test-case-authoring --request 请求.json`。使用项目的 Python 3.11。请求文件为 UTF-8 JSON。版本评审须设置 `root`。手机双原件转写只需指定视频和触点路径。
 
 1. 接收材料。手写输入使用 `{"action":"template"}` 查看中文模板。填写角色、前置条件、命名数据、业务操作、可见预期、每步引用的数据名和来源；可参考项目的 `examples/handwritten-simulated.json`。对录制候选保留平台原始引用。收到 PRD 且要求先梳理范围时转交 test-point-discovery。
 2. 以 `action=create`、`root`、`case` 新建版本。已成形候选可使用 `branch=android-appium` 或 `web-playwright`，手写默认 handwritten。检查返回的 questions。如多个材料的预期不一致，逐步填写“预期依据”数组（成员为 source 和 expected 两字段）。向业务方确认后，在来源中记录裁决依据，以 revise 保存采用的规则。材料未覆盖的预期留空待澄清。
@@ -14,6 +14,14 @@ description: 从完整手写 P0 或平台分支交来的候选编写中文功能
 5. 业务变化时，以 revise、原 id/version 和完整 case 创建新版，重新执行两次评审。返回已评审版本的目录、id、version 及证据类型。手写示例到此结束。
 
 ## Validation
+
+### 手机手录
+
+1. 收到本工具同次视频和触点文件，直接使用 `{"action":"transcribe","branch":"android-appium","mode":"finger","video":"<录制编号>.mp4","touch":"<录制编号>.touch.json"}`。可另设可写 `root` 存放产物。返回的 `result.candidate_paths` 对应 `result.candidates`，每步记录触点编号、视频时段、业务动作、当次观察和预期依据。单独的外部 Inspector 代码需说明支持的来源。
+2. 如果返回 `inspection_frames`，由 Codex 查看这些同次原帧，必要时再从原视频抽帧。选取能独立辨认手点、页面反应及控件边界的帧。把观察加入原请求的 `observations` 数组，例如 `{"event_id":"T0002","frame":68,"observed_xy":[80,133],"bounds":[4,104,156,164],"control":"订单行","label":"SIM-A001","reaction":{"frame":69,"text":"出现 DETAIL-SIM-A001"}}`。数值必须来自当前原件，校准点与中段抽查分开。尚需初查全部操作时加 `inspect_frames:true`。缺乏独立依据的动作标为待核，关键动作确实缺证时提示补录。
+3. 多目标按原帧判断边界。试点已绑定的 `pilot.goals` 由程序分段。另可用请求内的 `segments` 指定各段的 `goal` 和末触点 `through_event`，真实前置关系用上一段 `output` 和本段 `previous_output` 引用。核对每条仅包含自己的时段。由画面推断出的目标不能直接建立成功规则。按 `questions` 集中澄清，向用户交付中文候选并指明原件与评审版本。
+
+### 电脑录制
 
 电脑录制先在同一 root 用 app-record 的 open 操作重开。转写请求包含 `action=transcribe`、`branch=android-appium`、`mode=computer` 和返回的 recording 相对目录。按 steps 中的 source 重开事件并核对发送时间及前后 PNG。可在同一请求中加入 `"annotations":{"1":{"action":"点按 SIM-A001 订单行","expected":"详情显示 SIM-A001"}}`（模拟试点示例）。gap 提示补录时回到录制，提示澄清时保留问题。候选保存为本录制目录内的 candidate.json。
 

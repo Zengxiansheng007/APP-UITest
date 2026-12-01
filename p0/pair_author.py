@@ -1,0 +1,147 @@
+"""Turn a checked native recording into source-linked Chinese candidate cases."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+from bisect import bisect_left
+from tempfile import TemporaryDirectory
+
+from .gestures import gestures
+from .record_entry import decoder, write_json
+from .review import questions
+
+
+VERBS = {"tap": "点按", "long_press": "长按", "swipe": "滑动", "multi_touch": "多指操作待核"}
+DIRECTIONS = {"up": "向上", "down": "向下", "left": "向左", "right": "向右", "return": "往返"}
+
+
+def candidate(pair, video, touch, actions, goal, rule_ref):
+    pilot = pair["pilot"]
+    data = {"试点数据": pilot["data"]} if pilot.get("data") else {}
+    steps, case_steps, missing = [], [], []
+    for i, item in enumerate(actions, 1):
+        ids = item["event_ids"]
+        start, end = item["video_interval_ms"]
+        source = f"{touch.name}#{','.join(ids)} / {video.name} @ {start}–{end} ms"
+        target = item.get("target")
+        action = DIRECTIONS.get(item["direction"], "") + VERBS[item["kind"]] + " " + (target or "对象待核")
+        gap = item["status"] != "identified" or not target
+        if gap:
+            missing.append(f"{','.join(ids)} 操作对象或手势缺证，请核对原帧，仍不可辨时补录")
+        expected = (goal.get("success") or "") if i == len(actions) else ""
+        claims = [dict(source=f"{touch.name}#{rule_ref}", expected=expected)] if expected else []
+        common = dict(action=action, expected=expected, source=source, expected_sources=claims)
+        steps.append(dict(**common, input="", event_ids=ids, video_interval_ms=[start,end],
+                          gap=gap, observation=item["observation"]))
+        case_steps.append(dict(**common, data_refs=["试点数据"] if data and data["试点数据"] in (target or "") else []))
+    case = dict(title=goal.get("goal"), role=pilot.get("role"), preconditions=pilot.get("start_state"),
+                data=data, steps=case_steps, source=str(touch))
+    if not data:
+        missing.append("请澄清本次专用测试数据")
+    return dict(mode="finger", evidence_kind=pair["evidence_kind"], recording_id=pair["recording_id"],
+                video=str(video), touch=str(touch), video_sha256=pair["video"]["sha256"],
+                touch_sha256=hashlib.sha256(touch.read_bytes()).hexdigest(), pilot_sha256=pair["pilot_sha256"],
+                case=case, steps=steps, questions=missing + questions(case))
+
+
+def inspect_frames(request, result, dest):
+    times = result["frame_times_ms"]
+    selected = {}
+    for contact in result["contacts"]:
+        start, end = contact["video_interval_ms"]
+        for stamp in (start - 80, start, end, end + 120):
+            idx = min(bisect_left(times, stamp), len(times)-1)
+            selected.setdefault(idx, set()).add(contact["event_id"])
+    frames = []
+    directory = dest / "inspection"
+    directory.mkdir(exist_ok=True)
+    # Chunk long sessions to keep Windows command lines bounded.
+    indices = sorted(selected)
+    for i in range(0, len(indices), 128):
+        chunk = indices[i:i+128]
+        expression = "+".join(f"eq(n,{n})" for n in chunk)
+        with TemporaryDirectory(dir=directory) as tmp:
+            command = [decoder(request), "-nostdin", "-loglevel", "error", "-i", str(request["video"]),
+                       "-map", "0:v:0", "-vf", f"select='{expression}'", "-vsync", "0",
+                       str(Path(tmp) / "%05d.png")]
+            proc = subprocess.run(command, capture_output=True, timeout=180)
+            if proc.returncode:
+                raise ValueError("无法从原视频派生带时标检查帧")
+            for ordinal, index in enumerate(chunk, 1):
+                target = directory / f"frame-{index}-{times[index]}ms.png"
+                (Path(tmp) / f"{ordinal:05d}.png").replace(target)
+                frames.append(dict(frame=index, video_ms=times[index], file=str(target),
+                                   event_ids=sorted(selected[index])))
+    return frames
+
+
+def split_goals(pilot, actions, segments):
+    specifications = segments or pilot.get("goals")
+    if not specifications:
+        return [(pilot, actions, "pilot.success")]
+    groups = []
+    remaining = actions
+    for i, goal in enumerate(specifications):
+        if not isinstance(goal.get("goal"), str) or not goal["goal"].strip():
+            raise ValueError("请标明根据原帧辨认出的业务目标")
+        if segments:
+            ends = [n for n, a in enumerate(remaining) if goal.get("through_event") in a["event_ids"]]
+            # An inferred segment cannot establish a new business expectation.
+            goal = {**goal, "success": pilot.get("success") if goal["goal"] == pilot.get("goal") else None}
+            rule_ref = "pilot.success"
+        else:
+            ends = [n for n, a in enumerate(remaining) if a["control"] == goal["through_control"]]
+            rule_ref = f"pilot.goals[{i}].success"
+        if len(ends) != 1:
+            raise ValueError("各目标的终点控件有歧义或缺证，请集中澄清目标边界")
+        end = ends[0] + 1
+        previous = goal.get("previous_output")
+        if previous and (not groups or groups[-1][0].get("output") != previous):
+            raise ValueError("后一目标的前置数据与上一目标产出不一致，请澄清")
+        groups.append((goal, remaining[:end], rule_ref))
+        remaining = remaining[end:]
+    if remaining:
+        raise ValueError("尚有手势未关联业务目标，请集中澄清")
+    return groups
+
+
+def transcribe(request):
+    if not all(request.get(k) for k in ("video", "touch")):
+        raise ValueError("请提供 APP-UITest 同次视频和触点原件，缺件请补录；独立 Inspector 代码不可转写")
+    video, touch = (Path(request[k]).resolve() for k in ("video", "touch"))
+    if not video.is_file() or not touch.is_file():
+        raise ValueError("无法找到本次视频或触点原件，请恢复对应文件，缺失时补录")
+    pair = json.loads(touch.read_text("utf-8"))
+    if pair.get("state") != "complete":
+        raise ValueError("本次录制未完整收尾，请保留原件并补录")
+    result = gestures(dict(request, include_frame_times=True))
+    dest = (Path(request["root"]).resolve() / "recordings" / video.stem) if request.get("root") else touch.parent
+    dest.mkdir(parents=True, exist_ok=True)
+    actions = result["gestures"]
+    checks = {c["event_id"]: c for c in result["checks"] if c["passed"]}
+    for action in actions:
+        # Record what was visible at contact when no later screen reaction has been observed.
+        if action["observation"] is None and action["status"] == "identified":
+            check = checks[action["event_ids"][0]]
+            action["observation"] = dict(frame=check["frame"], video_ms=check["observed_ms"],
+                                         text=f"手点落在 {check['label']} 控件内", phase="contact")
+    if not actions:
+        return dict(candidates=[], candidate_paths=[], inspection_frames=inspect_frames(request, result, dest),
+                    questions=["中段手点与控件尚未核实，请先检查原帧，关键动作缺证时补录"])
+    groups = split_goals(pair["pilot"], actions, request.get("segments"))
+    items, paths = [], []
+    for n, (goal, group, rule_ref) in enumerate(groups, 1):
+        item = candidate(pair, video, touch, group, goal, rule_ref)
+        target = dest / ("candidate.json" if len(groups) == 1 else f"candidate-{n:02d}.json")
+        if goal.get("previous_output"):
+            start = item["case"]["preconditions"] or "起点待澄清"
+            item["case"]["preconditions"] = f"{start}；使用 {Path(paths[-1]).name}#output 的{goal['previous_output']}"
+        if goal.get("output"):
+            item["output"] = goal["output"]
+        write_json(target, item)
+        items.append(item)
+        paths.append(str(target))
+    response = dict(candidates=items, candidate_paths=paths, questions=[q for item in items for q in item["questions"]])
+    if request.get("inspect_frames") or any(step["gap"] for item in items for step in item["steps"]):
+        response["inspection_frames"] = inspect_frames(request, result, dest)
+    return response
