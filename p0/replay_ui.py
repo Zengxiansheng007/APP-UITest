@@ -91,4 +91,3 @@ def mount(parent, root):
     button("错误预期对照", negative)
     button("打开回放报告", lambda: open_record("replays"))
     return bar
-

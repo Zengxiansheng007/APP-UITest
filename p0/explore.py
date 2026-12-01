@@ -6,7 +6,7 @@ import time
 from uuid import uuid4
 import xml.etree.ElementTree as ET
 
-from .device import adb
+from .device import adb, encode_input_text
 
 IDENTITY = {"resource-id", "class", "text", "content-desc", "focused", "clickable"}
 READABLE = IDENTITY | {"enabled", "selected", "checked", "scrollable"}
@@ -36,9 +36,7 @@ class AndroidDevice:
         self.command("shell", "input", "tap", str(x), str(y))
 
     def input(self, value):
-        if not re.fullmatch(r"[A-Za-z0-9._@+-]+", value):
-            raise ValueError("当前 ADB 输入支持字母、数字及 ._@+-")
-        self.command("shell", "input", "text", value)
+        self.command("shell", "input", "text", encode_input_text(value))
 
 
 def validate(plan):
@@ -59,8 +57,8 @@ def validate(plan):
         raise ValueError("timeout_s 须在 0–120 秒")
     if plan.get("on_timeout") not in ("failed", "pending"):
         raise ValueError("请选择与用例相符的超时规则 failed 或 pending")
-    if plan["action"] == "input" and not re.fullmatch(r"[A-Za-z0-9._@+-]+", plan.get("value", "")):
-        raise ValueError("请输入 ADB 支持的试点字符串")
+    if plan["action"] == "input":
+        encode_input_text(plan.get("value"))
 
 
 def locate(raw, selector, package):
@@ -72,14 +70,14 @@ def locate(raw, selector, package):
     return nodes[0]
 
 
-def run_step(device, plan, evidence_dir):
+def run_step(device, plan, evidence_dir, *, previous=None):
     """Perform at most one action. Persist snapshots even for interrupted observations."""
     validate(plan)
     evidence_dir = Path(evidence_dir)
     evidence_dir.mkdir(parents=True, exist_ok=True)
     prefix = uuid4().hex
     result = dict(status="pending", expected=plan["expected"], actual=None, object=None,
-                  reason="", evidence=None, before=None)
+                  reason="", evidence=None, before=None, action_state="not-sent")
 
     def capture(suffix):
         raw = device.snapshot()
@@ -89,25 +87,34 @@ def run_step(device, plan, evidence_dir):
         return raw
 
     try:
-        raw = capture("before")
-        result["before"] = result["evidence"]
-        target = locate(raw, plan["target"], device.package)
-        result["object"] = target
-        if plan["action"] == "tap":
-            bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", target.get("bounds", ""))
-            if not bounds:
-                raise ObservationGap("控件没有可核对的屏幕位置")
-            x, y, right, bottom = map(int, bounds.groups())
-            if right <= x or bottom <= y:
-                raise ObservationGap("控件可见面积为零")
-            device.tap((x + right) // 2, (y + bottom) // 2)
-        elif plan["action"] == "input":
-            if target.get("focused") != "true":
-                raise ObservationGap("输入目标尚未获得焦点")
-            device.input(plan["value"])
+        if previous is None:
+            raw = capture("before")
+            result["before"] = result["evidence"]
+            target = locate(raw, plan["target"], device.package)
+            result["object"] = target
+            if plan["action"] == "tap":
+                bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", target.get("bounds", ""))
+                if not bounds:
+                    raise ObservationGap("控件没有可核对的屏幕位置")
+                x, y, right, bottom = map(int, bounds.groups())
+                if right <= x or bottom <= y:
+                    raise ObservationGap("控件可见面积为零")
+                result["action_state"] = "uncertain"
+                device.tap((x + right) // 2, (y + bottom) // 2)
+            elif plan["action"] == "input":
+                if target.get("focused") != "true":
+                    raise ObservationGap("输入目标尚未获得焦点")
+                result["action_state"] = "uncertain"
+                device.input(plan["value"])
+            result["action_state"] = "observed" if plan["action"] == "observe" else "sent"
+        else:
+            if previous.get("action_state") not in {"sent", "observed"}:
+                raise ValueError("尚无已执行动作的现场依据")
+            for field in ("before", "object", "action_state"):
+                result[field] = previous[field]
         deadline = time.monotonic() + plan["timeout_s"]
         while True:
-            raw = capture("after")
+            raw = capture("after-" + uuid4().hex)
             try:
                 observed = locate(raw, plan["read"], device.package)
                 if plan["attribute"] not in observed or observed.get("password") == "true":
@@ -124,11 +131,10 @@ def run_step(device, plan, evidence_dir):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 if result["actual"] is not None:
-                    result["status"] = plan["on_timeout"] if plan["timeout_s"] else "failed"
+                    result["status"] = plan["on_timeout"]
                 return result
             time.sleep(min(0.3, remaining))
     except (OSError, RuntimeError, ET.ParseError, ObservationGap) as exc:
         result.update(reason=f"回真机观察：{exc}", actual=None)
         result.pop("read_object", None)
         return result
-

@@ -21,6 +21,12 @@ FIELDS = {
 }
 
 
+def encode_input_text(text):
+    if not isinstance(text, str) or not text or not text.isascii() or not text.isprintable() or "%s" in text:
+        raise ValueError("ADB 文本输入仅支持可打印 ASCII，原文中不能含 %s")
+    return shlex.quote(text.replace(" ", "%s"))
+
+
 def apk_digest(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -152,7 +158,8 @@ def observe(pilot):
     try:
         shell("uiautomator", "dump", remote)
         tree = ET.fromstring(run("exec-out", "cat", remote))
-        texts = [value for node in tree.iter("node") for key in ("text", "content-desc")
+        texts = [value for node in tree.iter("node") if node.get("package") == package and node.get("visible-to-user") != "false"
+                 for key in ("text", "content-desc")
                  if (value := node.get(key))]
     finally:
         shell("rm", "-f", remote)

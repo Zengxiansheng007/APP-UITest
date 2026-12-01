@@ -60,5 +60,5 @@ class ExplorationTransportTest(unittest.TestCase):
         init, listed, rejected = map(json.loads, proc.stdout.splitlines())
         self.assertEqual("2025-03-26", init["result"]["protocolVersion"])
         self.assertIn("run_step", [tool["name"] for tool in listed["result"]["tools"]])
+        self.assertIn("resume", [tool["name"] for tool in listed["result"]["tools"]])
         self.assertTrue(rejected["result"]["isError"])
-

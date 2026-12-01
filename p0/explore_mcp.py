@@ -23,6 +23,7 @@ TOOLS = [
     ("prepare", "After verifying the role, data and start, check live device and create a trace.",
      obj({"confirmed":{"type":"boolean"}}, ["confirmed"])),
     ("observe", "Read a new UIAutomator XML from the selected phone.", obj()),
+    ("resume", "Read the pending assertion again, without resending the action.", obj()),
     ("proposal", "Read an optional workbench model suggestion for this selected case.", obj()),
     ("run_step", "Perform the next reviewed step once and read its independent business result.",
      obj({"plan":plan}, ["plan"])),
@@ -50,7 +51,7 @@ def dispatch(session, req):
             return entry
 
         handlers = dict(context=session.context, prepare=session.prepare, observe=session.page,
-                        proposal=proposal, run_step=session.step)
+                        proposal=proposal, run_step=session.step, resume=session.resume)
         name = params.get("name")
         if name not in handlers:
             return dict(**response, error=dict(code=-32602, message="Unknown tool"))
@@ -89,4 +90,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

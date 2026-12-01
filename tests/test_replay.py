@@ -37,7 +37,7 @@ class ReplayTest(unittest.TestCase):
         with patch("p0.exploration.observe", return_value=dict(pilot, texts=["Chat"])):
             session.prepare(True)
         session.device = CapturedDevice(["before", "QW2026"])
-        session.step(draft_plan())
+        session.step(dict(draft_plan(), on_timeout="pending"))
         self.trace = session.report_path
         self.note = ["Draft text matches the identifier after tapping the field."]
 
@@ -83,9 +83,9 @@ class ReplayTest(unittest.TestCase):
         self.assertNotEqual(passed.parent, failed.parent)
         self.assertEqual("passed", positive["status"])
         self.assertEqual(positive["script_sha256"], control["script_sha256"])
-        self.assertEqual("failed", control["status"])
+        self.assertEqual("pending", control["status"])
         self.assertEqual("FRESH", control["steps"][0]["result"]["actual"])
-        self.assertEqual("different-failure", control["control_outcome"])
+        self.assertEqual("inconclusive", control["control_outcome"])
         matching = json.loads(detected.read_text(encoding="utf-8"))
         self.assertEqual("detected", matching["control_outcome"])
         self.assertEqual(1, matching["failed_step"])
@@ -95,8 +95,21 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(original, passed.read_bytes())
         self.assertEqual(positive["script_sha256"], hashlib.sha256(script.read_bytes()).hexdigest())
         self.assertTrue((failed.parent / control["steps"][0]["result"]["evidence"]).is_file())
+        for name in ("start.png", positive["steps"][0]["result"]["before"]):
+            scene = passed.parent / name
+            original_scene = scene.read_bytes()
+            scene.unlink()
+            with self.assertRaisesRegex(ValueError, "正向"):
+                replay(self.root, True, (1, "WRONG"))
+            scene.write_bytes(original_scene)
+        step = positive["steps"][0]
+        for field, value in [("before", step["result"]["evidence"]), ("object", {}), ("read_object", {})]:
+            invalid = json.loads(original)
+            invalid["steps"][0]["result"][field] = value
+            passed.write_text(json.dumps(invalid), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "正向"):
+                replay(self.root, True, (1, "WRONG"))
+        passed.write_bytes(original)
         script.write_text("# modified", encoding="utf-8")
         with self.assertRaises(ValueError):
             replay(self.root, True)
-
-

@@ -46,7 +46,7 @@ class PilotTest(unittest.TestCase):
             if tail[:2] == ("exec-out", "screencap"):
                 return b"\x89PNG\r\n\x1a\nsample"
             if tail[:2] == ("exec-out", "cat"):
-                return b'<hierarchy><node text="Home" content-desc="Search"/></hierarchy>'
+                return b'<hierarchy><node package="cn.demo" text="Home" content-desc="Search"/><node package="sys" text="Overlay"/><node package="cn.demo" visible-to-user="false" text="Hidden"/></hierarchy>'
             return b""
 
         with patch.object(device, "adb", command):

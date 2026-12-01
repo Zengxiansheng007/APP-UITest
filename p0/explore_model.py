@@ -31,4 +31,3 @@ def ask_provider(endpoint, model, raw):
     if not isinstance(proposal, str) or not proposal.strip():
         raise ValueError("厂商没有返回可用的文本建议")
     return proposal
-

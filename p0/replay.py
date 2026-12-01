@@ -74,7 +74,7 @@ def render_script(trace, bindings, path):
               "from uuid import uuid4", "import uuid", "import xml.etree.ElementTree as ET"]
     source += [f"{name} = {pformat(value, width=96)}" for name, value in constants.items()]
     source += [inspect.getsource(func) for func in (
-        device.apk_digest, device.validate_package, device.adb, device.list_devices,
+        device.encode_input_text, device.apk_digest, device.validate_package, device.adb, device.list_devices,
         device.check_start, device.observe, explore.ObservationGap, explore.AndroidDevice,
         explore.validate, explore.locate, explore.run_step)]
     source.append("def fixed_steps():")
@@ -87,6 +87,12 @@ def render_script(trace, bindings, path):
 
 def freeze(root, exploration_path, approvals, *, reviewed_bindings=None):
     root = Path(root).resolve()
+    with ReviewStore(root).connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        return _freeze(root, exploration_path, approvals, reviewed_bindings)
+
+
+def _freeze(root, exploration_path, approvals, reviewed_bindings):
     trace, bound = inspect_trace(root, exploration_path)
     if reviewed_bindings is not None and bound != reviewed_bindings:
         raise ValueError("工程师复核后材料已变化，请重新复核")

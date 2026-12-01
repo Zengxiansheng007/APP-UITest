@@ -88,3 +88,35 @@ class PilotComparison(unittest.TestCase):
         output = next(w for w in descendants(panel) if isinstance(w, tk.Text))
         self.assertIn("显示 A001", output.get("1.0", "end"))
         self.assertIn("显示第一条", output.get("1.0", "end"))
+
+    def test_source_byte_change_blocks_publication(self):
+        key = handoff.begin_review(self.root, self.rec.folder, self.phone, "computer", {1:"编号"})["id"]
+        store = ReviewStore(self.root)
+        store.confirm_rules(key, 1)
+        store.finalize(key, 1)
+        (self.phone / self.annotation["frames"][0]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "重新对照"):
+            handoff.publish(self.root, key, 1)
+
+    def test_stale_packet_can_be_replaced_only_after_new_source_review(self):
+        def compare_and_review():
+            row = handoff.begin_review(self.root, self.rec.folder, self.phone, "computer", {1:"按新规则"})
+            key = row["id"]
+            store.confirm_rules(key, 1)
+            store.finalize(key, 1)
+            return key
+        store = ReviewStore(self.root)
+        first = compare_and_review()
+        handoff.publish(self.root, first, 1)
+        old_bytes = (self.root / "handoff.json").read_bytes()
+        revised = store.get(first)["case"]
+        revised["steps"][0]["expected"] = "显示唯一编号 A001"
+        store.revise(first, 1, revised)
+        self.rec.transcribe({1:dict(expected="显示唯一编号 A001")})
+        with self.assertRaisesRegex(ValueError, "业务修订"):
+            handoff.publish(self.root, first, 1)
+        second = compare_and_review()
+        packet = handoff.publish(self.root, second, 1)
+        self.assertEqual(revised, packet["case"])
+        self.assertEqual(old_bytes, next((self.root / "handoff-history").glob("*.json")).read_bytes())
+        self.assertEqual(second, json.loads((self.root / "handoff.json").read_bytes())["review_id"])

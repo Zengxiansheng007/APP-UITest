@@ -150,4 +150,3 @@ def mount(parent, root):
         (right, "保存本步并更新候选", save_note),
     ):
         ttk.Button(host, text=label, command=guard(fn)).pack(side="left" if host is toolbar else "top")
-

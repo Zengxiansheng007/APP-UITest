@@ -4,12 +4,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shlex
 from tempfile import NamedTemporaryFile
 import time
 from uuid import uuid4
 
-from .device import adb
+from .device import adb, encode_input_text
 
 
 def now():
@@ -44,9 +43,7 @@ class AdbScreen:
         adb("-s", self.serial, "shell", "input", "tap", str(x), str(y))
 
     def input_text(self, text):
-        if not text.isascii() or not text.isprintable() or "%s" in text:
-            raise ValueError("ADB 文本输入仅支持可打印 ASCII，原文中不能含 %s")
-        adb("-s", self.serial, "shell", "input", "text", shlex.quote(text.replace(" ", "%s")))
+        adb("-s", self.serial, "shell", "input", "text", encode_input_text(text))
 
 
 class ComputerRecording:
@@ -174,4 +171,3 @@ class ComputerRecording:
         result = dict(mode="computer", pilot_sha256=meta["pilot_sha256"], case=case, steps=steps)
         write(self.folder / "candidate.json", result)
         return result
-

@@ -1,5 +1,6 @@
 """Workbench page for preparing a trial. Live operations are explicit buttons."""
 import base64
+import subprocess
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -65,6 +66,15 @@ def mount(parent, root: Path):
         if path:
             fields["apk"].set(path)
 
+    def open_inspector():
+        path = filedialog.askopenfilename(parent=panel, title="选择要打开的 Inspector 或 IDE",
+                                          filetypes=[("已安装的程序", "*.exe")])
+        if path:
+            executable = Path(path).resolve(strict=True)
+            if executable.suffix.lower() != ".exe" or not executable.is_file():
+                raise ValueError("请选择已安装的可执行程序")
+            subprocess.Popen([str(executable)])
+
     def install():
         pilot = record()
         if messagebox.askyesno("安装选定 APK", f"安装到 {pilot['serial']} 并更新已有应用？\n{pilot['apk']}",
@@ -115,6 +125,7 @@ def mount(parent, root: Path):
     button(panel, "列出应用", lambda: refresh("package", device.list_packages(fields["serial"].get())),
            row=2, column=2)
     for col, (label, action) in enumerate((("安装所选 APK", install), ("观察页面", inspect),
-                                           ("保存试点", save), ("核对 / 恢复起点", recheck))):
+                                           ("保存试点", save), ("核对 / 恢复起点", recheck),
+                                           ("打开 Inspector / IDE", open_inspector))):
         button(actions, label, action, row=0, column=col)
     return panel

@@ -153,4 +153,3 @@ def mount(parent, root):
         ttk.Button(container, text=label, command=protected(action)).pack(side="left")
     display(None)
     return pane
-

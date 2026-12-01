@@ -51,4 +51,3 @@ class HandwrittenWorkbenchTests(unittest.TestCase):
             click(pane, "打开版本")
             self.assertEqual(json.loads(editor.get("1.0", "end")), case)
             self.assertEqual(ReviewStore(root).versions()[0]["state"], "final")
-

@@ -14,15 +14,24 @@ def positive_reference(root, digest, plans):
                     or run["exploration"] != EXPLORATION or check_start(PILOT, run["start"])
                     or len(run["steps"]) != len(plans)):
                 continue
+            image = (path.parent / "start.png").resolve(strict=True)
+            if (run["start"].get("screenshot") != "start.png" or image.parent != path.parent
+                    or not image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")):
+                continue
             for index, (step, plan) in enumerate(zip(run["steps"], plans), 1):
                 result = step["result"]
                 evidence = (path.parent / result["evidence"]).resolve(strict=True)
-                if (step["index"] != index or step["plan"] != plan
+                before = (path.parent / result["before"]).resolve(strict=True)
+                if (before == evidence or before.parent != path.parent or before.suffix != ".xml"
+                        or step["reviewed"] != REVIEW["case"]["steps"][index - 1]
+                        or step["index"] != index or step["plan"] != plan
                         or evidence.parent != path.parent or evidence.suffix != ".xml"
                         or result["status"] != "passed" or result["expected"] != plan["expected"]
                         or result["actual"] != plan["expected"]
-                        or locate(evidence.read_bytes(), plan["read"], PILOT["package"]).get(
-                            plan["attribute"]) != result["actual"]):
+                        or locate(before.read_bytes(), plan["target"], PILOT["package"]) != result["object"]
+                        or locate(evidence.read_bytes(), plan["read"], PILOT["package"]) != result["read_object"]
+                        or result["read_object"].get("password") == "true"
+                        or result["read_object"].get(plan["attribute"]) != result["actual"]):
                     break
             else:
                 reports.append((run["finished"], path))
@@ -109,8 +118,10 @@ def execute(confirmed=False, override=None):
             report["control_outcome"] = "unexpected-pass"
         elif report["status"] == "failed":
             report["control_outcome"] = "different-failure"
-            if report["failed_step"] == number and result["actual"] == original_expected:
-                report["control_outcome"] = "detected"
+        if (report["failed_step"] == number and result.get("read_object")
+                and result["actual"] == original_expected):
+            report["status"] = "failed"
+            report["control_outcome"] = "detected"
     report["finished"] = datetime.now(timezone.utc).isoformat()
     save()
     return path
@@ -125,4 +136,3 @@ if __name__ == "__main__":
     path = execute(args.confirm_start, override)
     print(path)
     raise SystemExit(0 if json.loads(path.read_text(encoding="utf-8"))["status"] == "passed" else 1)
-
