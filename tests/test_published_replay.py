@@ -39,3 +39,31 @@ class PublishedReplayTests(unittest.TestCase):
             (root / "sample-publication/tests/test-data.json").write_text("{}")
             self.assertEqual("invalid", invoke("app-replay", dict(identity, confirmed=True))["status"])
 
+
+
+    def test_workbench_review_then_replay_via_named_entries(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from p0.replay_ui import mount
+        from test_review_ui import descendants
+        try:
+            window = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(str(exc))
+        window.withdraw()
+        self.addCleanup(window.destroy)
+        with TemporaryDirectory() as temp, patch("subprocess.run", side_effect=AssertionError("real adb")):
+            root = Path(temp)
+            state, _ = drive(make_trial(root))
+            mount(window, root)
+            buttons = {item.cget("text"): item for item in descendants(window) if isinstance(item, ttk.Button)}
+            with patch("p0.replay_ui.filedialog.askopenfilename", return_value=state["report"]), \
+                    patch("p0.replay_ui.simpledialog.askstring", return_value="模拟核对订单详情原件"), \
+                    patch("p0.replay_ui.messagebox.askyesno", return_value=True), \
+                    patch("p0.replay_ui.messagebox.showerror") as errors:
+                buttons["逐步复核并固化"].invoke()
+                buttons["正向回放"].invoke()
+                errors.assert_not_called()
+            report, = (root / "replays").glob("*/report.json")
+            self.assertEqual("passed", json.loads(report.read_bytes())["status"])
+            self.assertTrue((root / "sample-publication/runs" / report.parent.name / "report.html").is_file())
