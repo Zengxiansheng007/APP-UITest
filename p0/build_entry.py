@@ -31,4 +31,3 @@ def run(request):
     script = freeze(root, report, request["approvals"], reviewed_bindings=request["reviewed_bindings"])
     manifest = script.with_name("manifest.json")
     return dict(script=str(script), manifest=str(manifest), script_sha256=load(manifest)["script_sha256"])
-

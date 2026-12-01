@@ -21,4 +21,3 @@ def run(request):
     return dict(status=report["status"], attempt=attempt, report=str(path), html=rebuilt["html"],
                 script_sha256=report["script_sha256"], model_enabled=report["model_enabled"],
                 control_outcome=report.get("control_outcome"))
-

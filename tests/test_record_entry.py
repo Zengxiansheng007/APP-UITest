@@ -64,4 +64,3 @@ class RecordEntryTest(unittest.TestCase):
                              "[ 10.990000] EV_SYN SYN_REPORT 00000000\n")
             call = invoke("app-record", dict(root=root, mode="finger", evidence_kind="simulated", simulation=options))
             self.assertIn("可播放画面", call["result"]["reason"])
-

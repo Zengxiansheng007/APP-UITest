@@ -102,7 +102,8 @@ class Pilot:
     def release_and_explore(self, computer, finger):
         if (self.root / "handoff.json").exists():
             raise ValueError("该样本已经发布，请使用原发布版本和探索记录")
-        selection = dict(computer_candidate=str(self.root / computer / "candidate.json"), finger_candidate=finger)
+        selection = dict(computer_candidate=str(self.root / computer / "candidate.json"), finger_candidate=finger,
+                         ffmpeg=self.ffmpeg)
         compared = self.call("app-handoff", action="compare", **selection)
         if len(compared["rows"]) != 1:
             raise ValueError("订单试点应只有一个业务动作")
@@ -115,7 +116,7 @@ class Pilot:
                          decisions={"1": difference}, **selection)
         identity = dict(id=case["id"], version=case["version"])
         self.review(identity)
-        handoff = self.call("app-handoff", action="publish", **identity, asset_root=str(self.root / "assets"),
+        handoff = self.call("app-handoff", action="publish", **identity, ffmpeg=self.ffmpeg, asset_root=str(self.root / "assets"),
                             branch=["测试组", "模拟订单", "Android", "订单查询", "订单详情"], branch_id="main")
         preparation = prepare_simulation.make_request(self.root)
         explored, calls = drive(make_begin(preparation, handoff))
@@ -124,18 +125,52 @@ class Pilot:
             raise ValueError("模拟探索未在一次点按后核实本订单")
         return explored
 
+    def fixed_replays(self, exploration):
+        release = self.call("app-handoff", action="open")["handoff"]
+        identity = dict(review_id=release["review_id"], version=release["version"])
+        inspect = self.call("app-script-build", action="inspect", attempt=exploration["attempt"], **identity)
+        note = "模拟工程复核：订单行被点按一次，详情控件的独立读值和操作后控件树均为 SIM-A001。"
+        frozen = self.call("app-script-build", action="freeze", attempt=exploration["attempt"],
+                           approvals=[note], reviewed_bindings=inspect["bindings"], **identity)
+        positive = self.call("app-replay", confirmed=True, **identity)
+        negative = self.call("app-replay", confirmed=True, override=[1, "SIM-B999"], **identity)
+        attempts = [positive, negative]
+        if ([r["status"] for r in attempts] != ["passed", "failed"]
+                or positive["script_sha256"] != negative["script_sha256"]
+                or positive["attempt"] == negative["attempt"]):
+            raise ValueError("独立回放状态、脚本或尝试身份与模拟验收不符")
+        reports = [self.call("app-report", kind="replay", attempt=r["attempt"], **identity) for r in attempts]
+        for report, expected in zip(reports, ["SIM-A001", "SIM-B999"]):
+            step, = report["steps"]
+            if (step["expected"], step["actual"]) != (expected, "SIM-A001") or report["model_enabled"] is not False:
+                raise ValueError("报告缺少同次独立读值或模型关闭记录")
+        if len(list((self.root / "replays").glob("*/report.json"))) != 2:
+            raise ValueError("重建报告后应仍为两次业务回放")
+        result = dict(evidence_kind="simulated", case=identity, script=frozen["script"],
+                      script_sha256=positive["script_sha256"], exploration=exploration["report"],
+                      replays=[dict(attempt=r["attempt"], status=r["status"], html=r["html"]) for r in reports])
+        save(self.root / "simulation-result.json", result)
+        return result
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", help="A new directory for one isolated attempt")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--two-goals", action="store_true", help="Record a separate two-goal simulation")
+    parser.add_argument("--full", action="store_true", help="Publish, explore and exercise both fixed replays")
     args = parser.parse_args()
     trial = Pilot(args.root, args.ffmpeg)
     if args.two_goals:
         print(json.dumps(trial.two_goals(), ensure_ascii=False, indent=2))
         return
     computer, _, finger = trial.capture()
+    if args.full:
+        candidate = trial.call("test-case-authoring", action="transcribe", branch="android-appium", mode="finger",
+                               video=finger["video"], touch=finger["touch"], ffmpeg=args.ffmpeg)
+        exploration = trial.release_and_explore(computer["recording"], candidate["candidate_paths"][0])
+        print(json.dumps(trial.fixed_replays(exploration), ensure_ascii=False, indent=2))
+        return
     print(json.dumps(dict(computer=computer["recording"], video=finger["video"], touch=finger["touch"]),
                      ensure_ascii=False, indent=2))
 
