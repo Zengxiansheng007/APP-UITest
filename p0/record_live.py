@@ -23,9 +23,63 @@ class AndroidCapture:
         self.stop = threading.Event()
         self.streams = []
         self.previous = None
+        self.allow_touch_change = request.get("allow_temporary_show_touches") is True
+        self.settings_user = None
+        self.restore_touch_args = None
 
     def shell(self, *args):
         return adb("-s", self.serial, "shell", *args, timeout=6).decode("utf-8", "replace").strip()
+
+    def read_touch_setting(self):
+        try:
+            value = self.shell("settings", "--user", self.settings_user, "get", "system", "show_touches")
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"无法读取目标用户的显示点按操作设置：{exc}") from exc
+        if value not in ("0", "1", "null"):
+            raise ValueError("无法识别目标用户的 show_touches 原值")
+        return value
+
+    def prepare_visible_touches(self, pair):
+        try:
+            user = self.shell("am", "get-current-user")
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"无法读取 Android 当前用户以核验显示点按操作：{exc}") from exc
+        if not re.fullmatch(r"[0-9]+", user):
+            raise ValueError("无法识别 Android 当前用户，不能核验显示点按操作")
+        self.settings_user = user
+        old = self.read_touch_setting()
+        state = pair["show_touches"] = dict(android_user=user, original=old, temporary=False)
+        if old == "1":
+            return
+        if not self.allow_touch_change:
+            raise ValueError("设备未开启显示点按操作。请在设备上开启，或在录制请求中授权临时开启并恢复")
+        prefix = ("settings", "--user", user)
+        restore = (*prefix, "delete", "system", "show_touches") if old == "null" else (
+            *prefix, "put", "system", "show_touches", old)
+        state.update(temporary=True, restored=False, recovery_argv=["adb", "-s", self.serial, "shell", *restore])
+        # Write recovery information before changing the setting, including if the terminal loses power.
+        write_json(self.video.with_suffix(".touch.json"), pair)
+        self.restore_touch_args = restore
+        try:
+            self.shell(*prefix, "put", "system", "show_touches", "1")
+            if self.read_touch_setting() != "1":
+                raise ValueError("设备未接受显示点按操作设置")
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f"设备拒绝临时开启显示点按操作：{exc}") from exc
+
+    def restore_visible_touches(self, pair):
+        if self.restore_touch_args is None:
+            return
+        state = pair["show_touches"]
+        try:
+            if self.read_touch_setting() != state["original"]:
+                self.shell(*self.restore_touch_args)
+            if self.read_touch_setting() != state["original"]:
+                raise ValueError("读回值与原值不同")
+        except (OSError, RuntimeError, ValueError) as exc:
+            command = subprocess.list2cmdline(state["recovery_argv"])
+            raise ValueError(f"显示点按操作原值未确认恢复。重连原设备后执行 {command} 并读回核验：{exc}") from exc
+        state["restored"] = True
 
     def clock(self):
         # PowerManager formats this field against SystemClock.uptimeMillis(), the getevent clock domain.
@@ -90,6 +144,7 @@ class AndroidCapture:
         pair.update(device_path=self.node, orientation=orientation, display_size=size, active_rect=[0, 0, *size],
                     x_range=axes[0], y_range=axes[1])
         self.previous = signal.signal(signal.SIGINT, lambda *_: self.stop.set())
+        self.prepare_visible_touches(pair)
         self.spawn("getevent", "getevent -lt " + self.node, self.video.parent / "getevent.raw")
         pair["video_origin_device_ms"] = self.clock()  # Earliest possible first frame, conservative for end coverage.
         self.spawn("screenrecord", f"screenrecord --time-limit {self.limit} {self.remote}.mp4",
@@ -125,6 +180,8 @@ class AndroidCapture:
             elapsed = current - pair["video_origin_device_ms"]
             if self.geometry() != (pair["orientation"], pair["display_size"]):
                 return "显示方向或有效画面变化，请另开一段"
+            if self.read_touch_setting() != "1" or self.shell("am", "get-current-user") != self.settings_user:
+                return "显示点按操作已关闭或设备用户已切换，请另开一段"
             if not warned and elapsed >= max(0, self.limit - 10)*1000:
                 announce("接近单段上限，请准备结束")
                 warned = True
@@ -137,6 +194,23 @@ class AndroidCapture:
                 return ""
 
     def finish(self, pair):
+        failures = []
+        try:
+            self.finish_processes(pair)
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+            failures.append(str(exc))
+        finally:
+            try:
+                self.restore_visible_touches(pair)
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+                failures.append(str(exc))
+            finally:
+                if self.previous is not None:
+                    signal.signal(signal.SIGINT, self.previous)
+        if failures:
+            raise RuntimeError("；".join(failures))
+
+    def finish_processes(self, pair):
         failures = []
         for name, process in reversed(list(self.processes.items())):
             try:
@@ -156,8 +230,6 @@ class AndroidCapture:
                         failures.append(f"{name} 本地采集进程未确认结束 {stop_error}")
         for stream in self.streams:
             stream.close()
-        if self.previous is not None:
-            signal.signal(signal.SIGINT, self.previous)
         raw = self.video.parent / "getevent.raw"
         if raw.is_file():
             pair["raw_getevent"] = raw.read_text("utf-8", errors="replace")
