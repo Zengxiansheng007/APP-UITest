@@ -41,6 +41,54 @@ class PublishedReplayTests(unittest.TestCase):
 
 
 
+    def test_control_requires_intact_positive_and_keeps_independent_originals(self):
+        with TemporaryDirectory() as temp, patch("subprocess.run", side_effect=AssertionError("real adb")):
+            root = Path(temp)
+            request = make_trial(root)
+            state, _ = drive(request)
+            identity = dict(root=temp, review_id=request["review_id"], version=1)
+            build = dict(identity, attempt=state["attempt"])
+            bindings = invoke("app-script-build", dict(build, action="inspect"))["result"]["bindings"]
+            frozen = invoke("app-script-build", dict(build, action="freeze", approvals=["模拟订单核验"],
+                                                      reviewed_bindings=bindings))["result"]
+            script = Path(frozen["script"])
+            data = script.parents[1] / "test-data.json"
+            originals = script.read_bytes(), data.read_bytes()
+            replay = dict(identity, confirmed=True, model_enabled=False)
+            control = dict(replay, override=[1, "SIM-B999"])
+            self.assertEqual("invalid", invoke("app-replay", control)["status"])
+            positive = invoke("app-replay", replay)["result"]
+            path = Path(positive["report"])
+            raw = path.read_bytes()
+            step = json.loads(raw)["steps"][0]["result"]
+            scene = path.parent / step["evidence"]
+            original_scene = scene.read_bytes()
+            scene.write_bytes(original_scene + b" ")
+            self.assertEqual("invalid", invoke("app-replay", control)["status"])
+            scene.write_bytes(original_scene)
+            invalid = json.loads(raw)
+            invalid["steps"][0]["result"]["action_state"] = "not-sent"
+            path.write_text(json.dumps(invalid), encoding="utf-8")
+            self.assertEqual("invalid", invoke("app-replay", control)["status"])
+            path.write_bytes(raw)
+            negative = invoke("app-replay", control)["result"]
+            self.assertEqual(("failed", "detected"), (negative["status"], negative["control_outcome"]))
+            negative_path = Path(negative["report"])
+            report = json.loads(negative_path.read_bytes())
+            self.assertNotEqual(positive["attempt"], negative["attempt"])
+            self.assertEqual(path, root / report["positive_report"])
+            self.assertEqual(positive["script_sha256"], negative["script_sha256"])
+            self.assertFalse(report["model_enabled"])
+            target = report["steps"][report["failed_step"] - 1]["result"]
+            self.assertEqual(("SIM-B999", "SIM-A001"), (target["expected"], target["actual"]))
+            self.assertTrue((negative_path.parent / target["evidence"]).is_file())
+            self.assertNotEqual(step["evidence"], target["evidence"])
+            self.assertEqual(raw, path.read_bytes())
+            self.assertEqual(originals, (script.read_bytes(), data.read_bytes()))
+            path.unlink()
+            self.assertEqual("invalid", invoke("app-replay", control)["status"])
+
+
     def test_workbench_review_then_replay_via_named_entries(self):
         import tkinter as tk
         from tkinter import ttk
