@@ -30,13 +30,17 @@ def candidate(pair, video, touch, actions, goal, rule_ref, checks, frames):
         typed = checks.get(ids[0], {}).get("typed_input")
         input_value = ""
         input_origin = {}
+        refs = ["试点数据"] if data and data["试点数据"] in (target or "") else []
         if typed:
             if len(ids) != 1 or item["kind"] != "tap" or item["status"] != "identified":
                 raise ValueError("键入原帧与已辨认的单指按键不符")
             input_value = checks[ids[0]]["label"]
             action = f"在{typed['field']}输入框键入 {input_value}"
             indices = [typed["before_frame"], checks[ids[0]]["frame"], typed["after_frame"]]
-            input_origin = dict(input_evidence=[frames[index] for index in indices])
+            name = "试点数据" if input_value == data["试点数据"] else f"步骤{i}输入"
+            data[name] = input_value
+            refs = [name]
+            input_origin = dict(input_after=typed["after_text"], input_evidence=[frames[index] for index in indices])
         gap = item["status"] != "identified" or not target
         if gap:
             missing.append(f"{','.join(ids)} 操作对象或手势缺证，请核对原帧，仍不可辨时补录")
@@ -45,7 +49,7 @@ def candidate(pair, video, touch, actions, goal, rule_ref, checks, frames):
         common = dict(action=action, expected=expected, source=source, expected_sources=claims)
         steps.append(dict(**common, input=input_value, **input_origin, event_ids=ids, video_interval_ms=[start,end],
                           gap=gap, observation=item["observation"]))
-        case_steps.append(dict(**common, data_refs=["试点数据"] if input_value or (data and data["试点数据"] in (target or "")) else []))
+        case_steps.append(dict(**common, data_refs=refs))
     case = dict(title=goal.get("goal"), role=pilot.get("role"), preconditions=pilot.get("start_state"),
                 data=data, steps=case_steps, source=str(touch))
     if not data:

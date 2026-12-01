@@ -10,6 +10,34 @@ from p0.record_entry import decoder
 
 
 class ClarifiedPair(unittest.TestCase):
+    def test_two_keys_preserve_each_character_and_resulting_field(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            trial = Pilot(Path(tmp) / "pilot", decoder({}))
+            trial.call("app-prepare", **prepare_simulation.make_request(trial.root))
+            pc = computer_simulation.make_request(trial.root)
+            pc["simulation"]["states"]["list"]["inputs"] = {"0":"list", "1":"list"}
+            pc["events"] = [dict(kind="input", value=key) for key in "01"]
+            recording = trial.call("app-record", **pc)["recording"]
+            author = dict(action="transcribe", branch="android-appium")
+            computer = trial.call("test-case-authoring", **author, mode="computer", recording=recording)
+            hand = trial.capture_finger(two_goals=True, typed="keys")
+            def key(event, frame, label, bounds, point, before):
+                return dict(control="keyboard-key", event_id=event, frame=frame, label=label,
+                            bounds=bounds, observed_xy=point, typed_input=dict(
+                                before_frame=frame-1, before_text=before, after_frame=frame+2,
+                                after_text=before+label, data_ref="试点数据", public_test_data=True, field="ORDER ID"))
+            finger = trial.call("test-case-authoring", **author, mode="finger", video=hand["video"], touch=hand["touch"],
+                        anchors=[dict(event_id="T0001", frame=5),dict(event_id="T0004", frame=109)],
+                        observations=[key("T0002", 14, "0", [4,20,156,56], [55,38], "SIM-A0"),
+                                      key("T0003", 68, "1", [4,104,156,164], [80,133], "SIM-A00")])
+            report = trial.call("app-handoff", action="compare", finger_candidate=finger["candidate_paths"][0],
+                                computer_candidate=computer["candidate_path"])
+            rows = report["rows"]
+            self.assertEqual([row["finger"]["input"] for row in rows], ["0","1"])
+            self.assertEqual([row["finger"]["input_after"] for row in rows], ["SIM-A00","SIM-A001"])
+            self.assertTrue(all("input" not in row["differences"] for row in rows))
+            self.assertEqual([row["finger"]["business_data"] for row in rows], [{"步骤1输入":"0"},{"步骤2输入":"1"}])
+
     def test_multistep_input_rules_and_immutable_sources(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp:
             trial = Pilot(Path(tmp) / "pilot", decoder({}))

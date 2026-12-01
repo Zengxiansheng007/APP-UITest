@@ -123,6 +123,8 @@ def mount(parent, root):
                     lines.append(LABEL[mode] + "：无对应步骤")
                     continue
                 lines.append(f"{LABEL[mode]}　{step['action']}　输入：{step['input']}　预期：{step['expected']}")
+                if "input_after" in step:
+                    lines.append(f"输入后完整值：{step['input_after']}")
                 if "business_data" in step:
                     lines.append("引用或选中数据：" + "，".join(f"{k}={v}" for k,v in step["business_data"].items()))
                 lines.append(f"来源：{step['source']}　{step['gap'] or ''}")

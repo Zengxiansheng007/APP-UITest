@@ -14,7 +14,7 @@ from .review import ReviewStore, present, questions
 
 def candidate_path(root, value):
     path = (root / value).resolve(strict=True)
-    if path.parent.parent != root / "recordings" or not re.fullmatch(r"candidate(?:-\d+)?(?:-v[0-9a-f]{64})?\.json", path.name):
+    if path.parent.parent != root / "recordings" or not re.fullmatch(r"candidate(?:-\d+)?(?:-v[0-9a-f]{20,64})?\.json", path.name):
         raise ValueError("请选择本试点录制目录的候选文件")
     return path
 
@@ -69,7 +69,7 @@ def phone_source(root, path, pilot, binding, request):
     used = set()
     if not item["steps"] or len(case["steps"]) != len(item["steps"]):
         raise ValueError("手机候选步骤不完整")
-    for step, entry in zip(item["steps"], case["steps"]):
+    for index, (step, entry) in enumerate(zip(item["steps"], case["steps"]), 1):
         ids = step["event_ids"]
         start, end = step["video_interval_ms"]
         location = f"{touch.name}#{','.join(ids)} / {video.name} @ {start}–{end} ms"
@@ -98,8 +98,10 @@ def phone_source(root, path, pilot, binding, request):
         if typed or step["input"] or step.get("input_evidence"):
             if (not typed or len(ids) != 1 or typed.get("public_test_data") is not True
                     or check.get("control") not in ("keyboard-key", "ime-commit")
-                    or entry["data_refs"] != [typed.get("data_ref")] or typed["data_ref"] != "试点数据"
-                    or step["input"] != pilot["data"] or check["label"] != step["input"]
+                    or typed.get("data_ref") != "试点数据" or not pilot["data"].startswith(typed["after_text"])
+                    or entry["data_refs"] != ["试点数据" if step["input"] == pilot["data"] else f"步骤{index}输入"]
+                    or case["data"].get(entry["data_refs"][0]) != step["input"] or check["label"] != step["input"]
+                    or step.get("input_after", typed["after_text"]) != typed["after_text"]
                     or typed["before_text"] + step["input"] != typed["after_text"]):
                 raise ValueError("键入值与原帧观察或专用数据不符")
             frames = step.get("input_evidence", [])
@@ -147,14 +149,14 @@ def compare(root, request):
     pilot = read(root / "pilot.json")
     binding = digest(root / "pilot.json")
     pc, phone = [candidate_path(root, request[m + "_candidate"]) for m in MODES]
-    if not re.fullmatch(r"candidate(?:-v[0-9a-f]{64})?\.json", pc.name):
+    if not re.fullmatch(r"candidate(?:-v[0-9a-f]{20,64})?\.json", pc.name):
         raise ValueError("请选择电脑操控入口的候选")
     computer = _candidate(root, pc.parent, "computer", binding, pc)
     if (read(pc.parent / "computer.json")["pilot"] != pilot
             or computer["evidence_kind"] != pilot.get("evidence_kind", "live")):
         raise ValueError("电脑录制与当前试点不符")
     annotation_file = computer.get("annotations_file", "annotations.json")
-    if not re.fullmatch(r"annotations(?:-v[0-9a-f]{64})?\.json", annotation_file):
+    if not re.fullmatch(r"annotations(?:-v[0-9a-f]{20,64})?\.json", annotation_file):
         raise ValueError("电脑注释须属于同次录制")
     annotations_path = pc.parent / annotation_file
     notes = read(annotations_path) if annotations_path.exists() else {}
