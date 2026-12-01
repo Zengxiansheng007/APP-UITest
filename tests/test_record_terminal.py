@@ -34,6 +34,8 @@ class TerminalTransport:
         self.processes = {}
         self.signals = []
         self.removed = []
+        self.touch_setting = "1"
+        self.settings_writes = []
 
     def console(self, command, *, cwd, creationflags):
         assert command[:3] == [sys.executable, "-m", "p0.record_live"]
@@ -71,6 +73,25 @@ class TerminalTransport:
             return b""
         assert args[2] == "shell"
         cmd = args[3:]
+        if cmd == ("am", "get-current-user"):
+            return b"10"
+        if cmd[:3] == ("settings", "--user", "10"):
+            if self.fault == "restore-disconnected" and self.clock_reads >= 3 and self.signals:
+                raise RuntimeError("device offline")
+            if self.fault == "read-denied":
+                raise RuntimeError("permission denied")
+            if cmd[3:] == ("get", "system", "show_touches"):
+                return self.touch_setting.encode()
+            self.settings_writes.append(cmd[3:])
+            if self.fault == "write-denied":
+                raise RuntimeError("permission denied")
+            if cmd[3:6] == ("put", "system", "show_touches"):
+                self.touch_setting = cmd[6]
+            elif cmd[3:] == ("delete", "system", "show_touches"):
+                self.touch_setting = "null"
+            else:
+                raise AssertionError(cmd)
+            return b""
         if cmd == ("dumpsys", "power"):
             self.clock_reads += 1
             if self.clock_reads >= 3 and self.fault == "exited":
@@ -121,13 +142,16 @@ class TerminalCaptureTest(unittest.TestCase):
                             "color=size=32x64:duration=1:rate=25", str(source)], check=True)
             (root / "pilot.json").write_text(json.dumps(dict(serial=TerminalTransport.serial, evidence_kind="live")))
             for fault in (None, "permission", "wrong-fd", "empty-video", "early-stop", "rotation", "limit",
-                          "exited", "foreign-owner"):
+                          "exited", "foreign-owner", "no-consent", "read-denied", "write-denied", "restore-disconnected"):
                 with self.subTest(fault=fault):
                     transport = TerminalTransport(source, fault)
+                    old = {None: "0", "early-stop": "null", "no-consent": "0", "write-denied": "null",
+                           "restore-disconnected": "0"}.get(fault, "1")
+                    transport.touch_setting = old
                     entry_proc = SimpleNamespace(Popen=transport.console, CREATE_NEW_CONSOLE=0x10,
                                                  run=subprocess.run, SubprocessError=subprocess.SubprocessError)
                     native_proc = SimpleNamespace(Popen=transport.spawn, CREATE_NEW_PROCESS_GROUP=0x200,
-                                                  SubprocessError=subprocess.SubprocessError)
+                                                  list2cmdline=subprocess.list2cmdline, SubprocessError=subprocess.SubprocessError)
                     # Drive the real SIGINT handler from a synthetic console tick after both streams are ready.
                     class ConsoleStop(threading.Event):
                         def wait(self, timeout):
@@ -138,6 +162,8 @@ class TerminalCaptureTest(unittest.TestCase):
                     output = io.StringIO()
                     request = dict(root=str(root), evidence_kind="live", mode="finger", manual_requested=True,
                                    device_path=transport.node, time_limit_s=10, ffmpeg=ffmpeg)
+                    if fault != "no-consent" and old != "1":
+                        request["allow_temporary_show_touches"] = True
                     with (patch.object(record_entry, "subprocess", entry_proc),
                           patch.object(record_entry, "os", SimpleNamespace(name="nt", environ=os.environ)),
                           patch.object(record_live, "subprocess", native_proc),
@@ -151,14 +177,30 @@ class TerminalCaptureTest(unittest.TestCase):
                     result = json.loads(Path(launched["result"]).read_text("utf-8"))
                     pair = json.loads(Path(launched["touch"]).read_text("utf-8"))
                     self.assertEqual(launched["recording_id"], result["recording_id"])
-                    ready = fault not in ("permission", "wrong-fd", "empty-video", "early-stop")
+                    before_spawn = fault in ("permission", "no-consent", "read-denied", "write-denied")
+                    ready = not before_spawn and fault not in ("wrong-fd", "empty-video", "early-stop")
                     self.assertEqual(ready, result["ready"])
                     self.assertEqual(ready, "可以开始" in output.getvalue())
                     self.assertEqual("partial" if fault else "complete", result["state"], result)
                     self.assertIs(old_handler, signal.getsignal(signal.SIGINT))
-                    if fault == "permission":
+                    if fault == "restore-disconnected":
+                        self.assertIn("重连原设备后执行", result["reason"])
+                        self.assertIn("--user 10 put system show_touches 0", result["reason"])
+                        self.assertFalse(pair["show_touches"]["restored"])
+                    else:
+                        self.assertEqual(old, transport.touch_setting)
+                    if fault in (None, "early-stop"):
+                        self.assertTrue(pair["show_touches"]["restored"])
+                        restore = ("put", "system", "show_touches", "0") if old == "0" else (
+                            "delete", "system", "show_touches")
+                        self.assertEqual([("put", "system", "show_touches", "1"), restore], transport.settings_writes)
+                    if fault == "no-consent" or old == "1":
+                        self.assertFalse(transport.settings_writes)
+                    if before_spawn:
                         self.assertFalse(transport.processes)
                         self.assertIsNone(pair["valid_device_ms"])
+                        if fault != "permission":
+                            self.assertIn("显示点按操作", result["reason"])
                         continue
                     self.assertEqual(transport.raw.decode(), pair["raw_getevent"])
                     self.assertEqual(25, pair["video"]["frame_count"])
@@ -178,5 +220,6 @@ class TerminalCaptureTest(unittest.TestCase):
                         self.assertEqual([10100, 10400], pair["valid_device_ms"])
                         self.assertEqual(10300, pair["last_touch_device_ms"])
                     elif ready:
-                        message = {"rotation": "方向", "limit": "上限", "exited": "中断", "foreign-owner": "归属"}
+                        message = {"rotation": "方向", "limit": "上限", "exited": "中断", "foreign-owner": "归属",
+                                   "restore-disconnected": "恢复"}
                         self.assertIn(message[fault], result["reason"])
