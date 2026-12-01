@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from examples import computer_simulation, handset_media, prepare_simulation
+from examples.explore_simulation import drive, make_begin
 from p0.public import invoke
 
 
@@ -87,6 +88,41 @@ class Pilot:
     def review(self, identity):
         for action, who in [("confirm_rules", "模拟规则评审人"), ("confirm_full", "模拟全文评审人")]:
             self.call("test-case-authoring", action=action, evidence_kind="simulated", reviewer=who, **identity)
+
+    @classmethod
+    def reopen(cls, root, ffmpeg):
+        """Continue a recorded simulation while retaining its original receipt sequence."""
+        trial = cls.__new__(cls)
+        trial.root = Path(root).resolve(strict=True)
+        trial.receipts = trial.root / "receipts"
+        trial.ffmpeg = ffmpeg
+        trial.number = max(int(p.name.split("-")[0]) for p in trial.receipts.glob("[0-9][0-9]-*.json"))
+        return trial
+
+    def release_and_explore(self, computer, finger):
+        if (self.root / "handoff.json").exists():
+            raise ValueError("该样本已经发布，请使用原发布版本和探索记录")
+        selection = dict(computer_candidate=str(self.root / computer / "candidate.json"), finger_candidate=finger)
+        compared = self.call("app-handoff", action="compare", **selection)
+        if len(compared["rows"]) != 1:
+            raise ValueError("订单试点应只有一个业务动作")
+        row = compared["rows"][0]
+        for mode in ("computer", "finger"):
+            if "SIM-A001" not in row[mode]["action"] or row[mode]["expected"] != "详情显示 SIM-A001":
+                raise ValueError("候选的订单或预期不符")
+        difference = "模拟裁决：两项均点按 SIM-A001 订单行，预期和数据相同；采用带触点与视频时段的手机候选。"
+        case = self.call("app-handoff", action="begin_review", selected="finger",
+                         decisions={"1": difference}, **selection)
+        identity = dict(id=case["id"], version=case["version"])
+        self.review(identity)
+        handoff = self.call("app-handoff", action="publish", **identity, asset_root=str(self.root / "assets"),
+                            branch=["测试组", "模拟订单", "Android", "订单查询", "订单详情"], branch_id="main")
+        preparation = prepare_simulation.make_request(self.root)
+        explored, calls = drive(make_begin(preparation, handoff))
+        save(self.receipts / "exploration.json", dict(result=explored, calls=calls))
+        if explored["status"] != "passed" or calls.count("appium_gesture") != 1:
+            raise ValueError("模拟探索未在一次点按后核实本订单")
+        return explored
 
 
 def main():
