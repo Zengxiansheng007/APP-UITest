@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import time
@@ -34,7 +35,19 @@ def content_id(value):
     return hashlib.sha256(raw).hexdigest()[:20]  # Keep revision names usable inside Windows package temp paths.
 
 
-def save_candidate(path, value):
+def candidate_file(folder, name=None):
+    if name is None:
+        pointer = folder / "current-transcription.json"
+        name = read(pointer)["file"] if pointer.exists() else "candidate.json"
+    if not isinstance(name, str) or not re.fullmatch(r"candidate(?:-v[0-9a-f]{20,64})?\.json", name):
+        raise ValueError("候选修订引用无效")
+    file = folder / name
+    if file.resolve() != file.absolute():
+        raise ValueError("候选必须来自所选录制目录")
+    return file
+
+
+def save_candidate(path, value, *, set_current=False):
     """Preserve the original and return a stable path for every changed transcription."""
     if path.exists() and read(path) != value:
         path = path.with_stem(f"{path.stem}-v{content_id(value)}")
@@ -42,6 +55,8 @@ def save_candidate(path, value):
         write(path, value)
     elif read(path) != value:
         raise ValueError("候选修订文件内容与摘要不符")
+    if set_current:
+        write(path.parent / "current-transcription.json", {"file":path.name})
     return path
 
 
@@ -206,7 +221,7 @@ class ComputerRecording:
                 raise ValueError("注释修订摘要冲突，请核对已有候选")
             if not notes_path.exists():
                 write(notes_path, notes)
-        target = save_candidate(canonical, result)
+        target = save_candidate(canonical, result, set_current=True)
         if annotations:
             write(latest, notes)
         return dict(result, candidate_path=str(target.resolve()))

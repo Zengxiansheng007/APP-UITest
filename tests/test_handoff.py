@@ -118,5 +118,25 @@ class PilotComparison(unittest.TestCase):
         second = compare_and_review()
         packet = handoff.publish(self.root, second, 1)
         self.assertEqual(revised, packet["case"])
+        old_source = json.loads(old_bytes)["sources"]["computer"]
+        new_source = packet["sources"]["computer"]
+        self.assertNotEqual(old_source["path"], new_source["path"])
+        for source in (old_source, new_source):
+            self.assertEqual(handoff.digest((self.root / source["path"]).read_bytes()), source["sha256"])
         self.assertEqual(old_bytes, next((self.root / "handoff-history").glob("*.json")).read_bytes())
         self.assertEqual(second, json.loads((self.root / "handoff.json").read_bytes())["review_id"])
+
+    def test_publication_reopens_exact_reviewed_files_after_new_transcriptions(self):
+        case = handoff.begin_review(self.root, self.rec.folder, self.phone, "finger", {1:"原确认"})
+        self.rec.transcribe({1:dict(expected="另一预期")})
+        finger.annotate(self.phone, [dict(self.annotation, expected="另一预期")])
+        current = handoff.compare(self.root, self.rec.folder, self.phone)
+        self.assertEqual(current["rows"][0]["computer"]["expected"], "另一预期")
+        self.assertEqual(current["rows"][0]["finger"]["expected"], "另一预期")
+        store = ReviewStore(self.root)
+        store.confirm_rules(case["id"], 1)
+        store.finalize(case["id"], 1)
+        released = handoff.publish(self.root, case["id"], 1)
+        self.assertEqual(released["case"]["steps"][0]["expected"], "显示第一条")
+        for mode in handoff.MODES:
+            self.assertNotEqual(current["sources"][mode]["path"], released["sources"][mode]["path"])

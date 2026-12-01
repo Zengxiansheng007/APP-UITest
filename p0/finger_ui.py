@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 from . import finger
+from .computer import candidate_file
 from .public import invoke
 
 
@@ -88,8 +89,8 @@ def mount(parent, root):
         preview.configure(image="", text="选择时间点核对现场")
         for n, frame in enumerate(frames, 1):
             timeline.insert("end", f"{n:04d}   {frame['elapsed_ms']} ms")
-        candidate_file = path / "candidate.json"
-        candidate = json.loads(candidate_file.read_text(encoding="utf-8")) if candidate_file.exists() else {}
+        current = candidate_file(path)
+        candidate = json.loads(current.read_text(encoding="utf-8")) if current.exists() else {}
         steps = candidate.get("steps", [])
         for value in fields.values():
             value.set("")

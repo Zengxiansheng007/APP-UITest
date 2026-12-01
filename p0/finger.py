@@ -9,6 +9,8 @@ import json
 import time
 
 from .device import adb
+from .computer import save_candidate
+from .publication import publication_lock
 
 
 def write_json(path, value):
@@ -131,5 +133,6 @@ def annotate(path, annotations):
                 data=data, source=f"recordings/{path.name}/recording.json", steps=case_steps)
     candidate = dict(mode="finger", pilot_sha256=manifest["pilot_sha256"], case=case,
                      steps=steps, questions=questions)
-    write_json(path / "candidate.json", candidate)
+    with publication_lock(path):
+        save_candidate(path / "candidate.json", candidate, set_current=True)
     return candidate
