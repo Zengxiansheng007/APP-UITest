@@ -18,6 +18,9 @@ def run(request: dict) -> dict:
     branch = request.get("branch", "handwritten")
     if branch not in ("handwritten", "android-appium", "web-playwright"):
         raise ValueError("不支持的用例材料来源")
+    if action == "transcribe" and branch == "android-appium" and request.get("mode") == "computer":
+        from .computer_entry import open_recording
+        return open_recording(request).transcribe(request.get("annotations"))
     store = ReviewStore(Path(request["root"]))
     if action in ("create", "revise"):
         case = translate(request.get("case"), False)
