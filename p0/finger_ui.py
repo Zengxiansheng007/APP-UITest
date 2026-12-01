@@ -5,19 +5,23 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 from . import finger
+from .public import invoke
 
 
 def mount(parent, root):
     panel = ttk.Frame(parent)
     panel.pack(fill="both", expand=True, padx=8, pady=8)
     root = Path(root)
-    session = None
+    current_result = None
     path = None
     frames = []
     steps = []
-    status = tk.StringVar(value="绑定试点后开始录制，演示者在手机上操作。")
+    status = tk.StringVar(value="指定已核对的触屏设备。可见终端提示两路就绪后，在手机上操作；回到该终端按 Ctrl+C 收件。")
     toolbar = ttk.Frame(panel)
     toolbar.pack(anchor="w")
+    ttk.Label(toolbar, text="触屏节点").pack(side="left")
+    touch_device = tk.StringVar()
+    ttk.Entry(toolbar, textvariable=touch_device, width=22).pack(side="left")
     ttk.Label(panel, textvariable=status, wraplength=950).pack(anchor="w")
     body = ttk.Frame(panel)
     body.pack(fill="both", expand=True)
@@ -90,26 +94,25 @@ def mount(parent, root):
             status.set("录制中断：" + manifest["error"] + "。请核对已保存的现场并补录缺口。")
 
     def begin():
-        nonlocal session
-        if session is not None:
-            raise ValueError("录制正在进行")
-        session = finger.start(root)
-        status.set("正在采集绑定设备画面，请直接在手机上操作，完成后点击结束并保存。")
+        nonlocal current_result
+        if current_result and not current_result.exists():
+            raise ValueError("当前终端仍在采集或收尾，请查看该终端")
+        response = invoke("app-record", dict(root=str(root), mode="finger", evidence_kind="live",
+                          manual_requested=True, device_path=touch_device.get().strip()))
+        if response["status"] != "returned":
+            raise ValueError(response["reason"])
+        result = response["result"]
+        if result.get("state") != "starting":
+            raise ValueError(str(result.get("reason", result)))
+        current_result = Path(result["result"])
+        status.set(f"录制 {result['recording_id']} 已启动，请查看录制终端。收尾结果将保存于 {current_result}")
 
-    def finish():
-        nonlocal session
-        if session is None:
-            raise ValueError("请先开始录制")
-        recording = session
-        try:
-            finger.stop(recording)
-        finally:
-            session = None
-            load(recording.path)
+    def show_receipt():
+        if current_result is None or not current_result.is_file():
+            raise ValueError("尚未收到收尾结果，请查看录制终端")
+        status.set(current_result.read_text(encoding="utf-8"))
 
     def choose():
-        if session:
-            raise ValueError("请先结束当前录制")
         file = filedialog.askopenfilename(parent=panel, initialdir=root / "recordings",
                                           filetypes=[("手指录制清单", "recording.json")])
         if file:
@@ -117,8 +120,8 @@ def mount(parent, root):
 
     def change(replace=False):
         nonlocal steps
-        if session or path is None:
-            raise ValueError("请先结束或打开一次手机手点录制")
+        if path is None:
+            raise ValueError("请先打开历史画面录制")
         selected = table.curselection()
         item = {key: value.get() for key, value in fields.items()}
         item.update(frames=[frames[i]["file"] for i in timeline.curselection()], gap=gap.get())
@@ -152,17 +155,11 @@ def mount(parent, root):
             preview_frame()
 
     table.bind("<<ListboxSelect>>", guarded(select_step))
-    for name, fn in (("开始手机手点录制", begin), ("结束并保存", finish), ("打开手指录制", choose)):
+    for name, fn in (("在可见终端开始手录", begin), ("查看收尾结果", show_receipt), ("打开历史画面录制", choose)):
         ttk.Button(toolbar, text=name, command=guarded(fn)).pack(side="left")
     buttons = ttk.Frame(panel)
     buttons.pack(anchor="w")
     for name, fn in (("添加步骤", change), ("保存选中步骤修改", lambda: change(True))):
         ttk.Button(buttons, text=name, command=guarded(fn)).pack(side="left")
 
-    def shutdown(event):
-        if event.widget is panel and session:
-            session.ending.set()
-            session.worker.join()
-
-    panel.bind("<Destroy>", shutdown)
     return panel
