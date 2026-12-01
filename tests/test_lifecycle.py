@@ -61,6 +61,16 @@ class LifecycleTest(unittest.TestCase):
         rollback(self.host,"web",self.old["revision"])
         self.assertEqual(run(self.host,"web","child",[], "go.py")["stdout"].strip(),"old")
 
+    def test_rollback_refuses_extra_entry_file_and_keeps_current_runnable(self):
+        newer = self.upgrade()
+        note = Path(self.old["path"]) / "skills/child/local-note.md"
+        note.write_bytes(b"operator notes")
+        with self.assertRaisesRegex(ValueError, "child"):
+            rollback(self.host, "web", self.old["revision"])
+        self.assertEqual(history(self.host, "web")["selected"], newer["revision"])
+        self.assertEqual(run(self.host, "web", "child", [], "go.py")["stdout"].strip(), "new")
+        self.assertEqual(note.read_bytes(), b"operator notes")
+
     def test_failed_upgrade_scoped_uninstall_and_foreign_files(self):
         raw = Path(self.old["path"])
         with self.assertRaisesRegex(ValueError,"包名称不符"):

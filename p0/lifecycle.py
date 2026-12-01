@@ -323,6 +323,8 @@ def rollback(host, platform, revision):
         root, files, entries = record(db, base, revision)
         for rel, digest in files.items():
             require_file(safe_path(root, rel), digest)
+        for name in entries:
+            check(root, files, entries, name)  # Apply the same entry and dependency checks as run before activation.
         db.execute("UPDATE selection SET id=? WHERE singleton=1", (revision,))
         return dict(revision=revision, entries=entries)
 
