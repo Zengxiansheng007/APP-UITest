@@ -1,5 +1,6 @@
 """Read-only index of the originals declared by one Android exploration or replay."""
 import argparse
+import hashlib
 from collections import defaultdict
 import json
 from pathlib import Path
@@ -61,6 +62,8 @@ def run(request: dict) -> dict:
         result = record.get("result") or {}
         plan = record.get("plan", {})
         artifacts = {}
+        hashes = {}
+        changed = []
         missing = []
         if not result:
             missing.append("result")
@@ -70,13 +73,21 @@ def run(request: dict) -> dict:
             artifacts[key] = artifact(folder, name, extensions)
             if artifacts[key] and len(owners[Path(name)]) > 1:
                 artifacts[key] = None
+            if artifacts[key]:
+                with open(artifacts[key], "rb") as original:
+                    hashes[key] = hashlib.file_digest(original, "sha256").hexdigest()
+                sealed = result.get("artifact_sha256")
+                if sealed is not None and sealed.get(key) != hashes[key]:
+                    changed.append(key)
+                    artifacts[key] = None
             if artifacts[key] is None and (key != "screenshot" or key in result):
                 missing.append(key)
         if result.get("actual") is None:
             missing.append("actual")
         entries.append(dict(index=index, reviewed=reviewed, plan=plan, result=result,
                             expected=plan.get("expected"), actual=result.get("actual"),
-                            artifacts=artifacts, missing=missing, source=sources.get(index)))
+                            artifacts=artifacts, sha256=hashes, changed=changed,
+                            missing=missing, source=sources.get(index)))
     start_image = (data.get("start") or {}).get("screenshot")
     return dict(kind=kind, attempt=attempt, review_id=case_id, version=version,
                 package=(data.get("pilot") or {}).get("package"), report=str(report), steps=entries,

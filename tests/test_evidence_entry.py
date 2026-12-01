@@ -46,6 +46,16 @@ class OfflineEvidenceTests(unittest.TestCase):
             self.assertIsNone(item["artifacts"]["evidence"])
             self.assertTrue(Path(item["artifacts"]["before"]).is_file())
 
+    def test_digest_detects_replaced_step_file_and_preserves_unchanged_original(self):
+        result = self.steps[0]["result"]
+        result["artifact_sha256"] = run(dict(self.request, step=1))["steps"][0]["sha256"]
+        self.save()
+        (self.folder / result["evidence"]).write_text("<replacement/>", encoding="utf-8")
+        entry = run(dict(self.request, step=1))["steps"][0]
+        self.assertEqual(["evidence"], entry["changed"])
+        self.assertIsNone(entry["artifacts"]["evidence"])
+        self.assertTrue(Path(entry["artifacts"]["before"]).is_file())
+
     def test_cross_attempt_and_missing_files_preserve_recorded_value(self):
         other = self.folder.with_name("other")
         other.mkdir()

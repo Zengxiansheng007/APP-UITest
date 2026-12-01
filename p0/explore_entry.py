@@ -1,5 +1,6 @@
 """Drive an Appium MCP exploration one correlated call and receipt at a time."""
 import json
+import hashlib
 from pathlib import Path
 import re
 import sqlite3
@@ -123,9 +124,13 @@ def advance(folder, trace, value):
         if not isinstance(raw, str):
             raise ObservationGap("缺少当次原始控件树")
         name = f"{step['index']}-{phase}-{uuid4().hex}.xml"
-        (folder / name).write_bytes(raw.encode("utf-8"))
+        original = raw.encode("utf-8")
+        (folder / name).write_bytes(original)
         before = phase == "before"
-        result["before" if before else "evidence"] = name
+        field = "before" if before else "evidence"
+        result[field] = name
+        result["artifact_sha256"] = {**result.get("artifact_sha256", {}),
+                                     field: hashlib.sha256(original).hexdigest()}
         selector = plan["target" if before else "read"]
         obj = locate(raw, selector, trace["pilot"]["package"])
         if not before and (plan["attribute"] not in obj or obj.get("password") == "true"):
