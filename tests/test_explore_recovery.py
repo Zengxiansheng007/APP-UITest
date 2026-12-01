@@ -33,11 +33,10 @@ class ExploreRecovery(unittest.TestCase):
                 read_active(root)
 
     def assert_png(self, observation, folder):
-        image = observation["screenshot"]
-        path = Path(image["file"])
+        path = folder / observation["screenshot"]
         self.assertEqual(path.parent, folder)
         self.assertEqual(path.read_bytes(), PNG)
-        self.assertEqual(image["sha256"], hashlib.sha256(PNG).hexdigest())
+        self.assertEqual(observation["screenshot_sha256"], hashlib.sha256(PNG).hexdigest())
 
     def test_prepare_cli_captures_observe_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,6 +68,8 @@ class ExploreRecovery(unittest.TestCase):
             self.assertEqual((resumed["status"], resumed["next"]), ("passed", None))
             final = json.loads((folder / "report.json").read_text("utf-8"))
             self.assertEqual(final["calls"], trace["calls"])
+            evidence = invoke("app-evidence", dict(request, kind="exploration", attempt=state["attempt"]))
+            self.assertEqual(evidence["result"]["start_screenshot"], str(folder / "start.png"))
 
     def test_reader_failure_after_final_receipt_is_recoverable(self):
         with tempfile.TemporaryDirectory() as tmp:

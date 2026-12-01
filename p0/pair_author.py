@@ -7,7 +7,9 @@ from bisect import bisect_left
 from tempfile import TemporaryDirectory
 
 from .gestures import gestures
-from .record_entry import decoder, write_json
+from .computer import save_candidate
+from .publication import publication_lock
+from .record_entry import decoder
 from .review import questions
 
 
@@ -15,7 +17,7 @@ VERBS = {"tap": "点按", "long_press": "长按", "swipe": "滑动", "multi_touc
 DIRECTIONS = {"up": "向上", "down": "向下", "left": "向左", "right": "向右", "return": "往返"}
 
 
-def candidate(pair, video, touch, actions, goal, rule_ref):
+def candidate(pair, video, touch, actions, goal, rule_ref, checks, frames):
     pilot = pair["pilot"]
     data = {"试点数据": pilot["data"]} if pilot.get("data") else {}
     steps, case_steps, missing = [], [], []
@@ -25,15 +27,25 @@ def candidate(pair, video, touch, actions, goal, rule_ref):
         source = f"{touch.name}#{','.join(ids)} / {video.name} @ {start}–{end} ms"
         target = item.get("target")
         action = DIRECTIONS.get(item["direction"], "") + VERBS[item["kind"]] + " " + (target or "对象待核")
+        typed = checks.get(ids[0], {}).get("typed_input")
+        input_value = ""
+        input_origin = {}
+        if typed:
+            if len(ids) != 1 or item["kind"] != "tap" or item["status"] != "identified":
+                raise ValueError("键入原帧与已辨认的单指按键不符")
+            input_value = checks[ids[0]]["label"]
+            action = f"在{typed['field']}输入框键入 {input_value}"
+            indices = [typed["before_frame"], checks[ids[0]]["frame"], typed["after_frame"]]
+            input_origin = dict(input_evidence=[frames[index] for index in indices])
         gap = item["status"] != "identified" or not target
         if gap:
             missing.append(f"{','.join(ids)} 操作对象或手势缺证，请核对原帧，仍不可辨时补录")
         expected = (goal.get("success") or "") if i == len(actions) else ""
         claims = [dict(source=f"{touch.name}#{rule_ref}", expected=expected)] if expected else []
         common = dict(action=action, expected=expected, source=source, expected_sources=claims)
-        steps.append(dict(**common, input="", event_ids=ids, video_interval_ms=[start,end],
+        steps.append(dict(**common, input=input_value, **input_origin, event_ids=ids, video_interval_ms=[start,end],
                           gap=gap, observation=item["observation"]))
-        case_steps.append(dict(**common, data_refs=["试点数据"] if data and data["试点数据"] in (target or "") else []))
+        case_steps.append(dict(**common, data_refs=["试点数据"] if input_value or (data and data["试点数据"] in (target or "")) else []))
     case = dict(title=goal.get("goal"), role=pilot.get("role"), preconditions=pilot.get("start_state"),
                 data=data, steps=case_steps, source=str(touch))
     if not data:
@@ -47,6 +59,10 @@ def candidate(pair, video, touch, actions, goal, rule_ref):
 def inspect_frames(request, result, dest):
     times = result["frame_times_ms"]
     selected = {}
+    for check in result["checks"]:
+        if typed := check.get("typed_input"):
+            for index in (typed["before_frame"], check["frame"], typed["after_frame"]):
+                selected.setdefault(index, set()).add(check["event_id"])
     for contact in result["contacts"]:
         start, end = contact["video_interval_ms"]
         for stamp in (start - 80, start, end, end + 120):
@@ -69,7 +85,12 @@ def inspect_frames(request, result, dest):
                 raise ValueError("无法从原视频派生带时标检查帧")
             for ordinal, index in enumerate(chunk, 1):
                 target = directory / f"frame-{index}-{times[index]}ms.png"
-                (Path(tmp) / f"{ordinal:05d}.png").replace(target)
+                decoded = Path(tmp) / f"{ordinal:05d}.png"
+                if target.exists():
+                    if target.read_bytes() != decoded.read_bytes():
+                        raise ValueError("既有检查帧与本次解码不符，请核对原视频和解码器")
+                else:
+                    decoded.replace(target)
                 frames.append(dict(frame=index, video_ms=times[index], file=str(target),
                                    event_ids=sorted(selected[index])))
     return frames
@@ -119,6 +140,13 @@ def transcribe(request):
     dest.mkdir(parents=True, exist_ok=True)
     actions = result["gestures"]
     checks = {c["event_id"]: c for c in result["checks"] if c["passed"]}
+    frames = {}
+    if any(c.get("typed_input") for c in checks.values()):
+        for frame in inspect_frames(request, result, dest):
+            file = Path(frame["file"])
+            frames[frame["frame"]] = dict(frame=frame["frame"], video_ms=frame["video_ms"],
+                                          file=file.relative_to(dest).as_posix(),
+                                          sha256=hashlib.sha256(file.read_bytes()).hexdigest())
     for action in actions:
         # Record what was visible at contact when no later screen reaction has been observed.
         if action["observation"] is None and action["status"] == "identified":
@@ -131,7 +159,7 @@ def transcribe(request):
     groups = split_goals(pair["pilot"], actions, request.get("segments"))
     items, paths = [], []
     for n, (goal, group, rule_ref) in enumerate(groups, 1):
-        item = candidate(pair, video, touch, group, goal, rule_ref)
+        item = candidate(pair, video, touch, group, goal, rule_ref, checks, frames)
         item["alignment"] = dict(verified=result["verified"], method=result["observation_method"],
                                  checks=[checks[event] for action in group for event in action["event_ids"]
                                          if event in checks])
@@ -143,7 +171,8 @@ def transcribe(request):
             item["case"]["preconditions"] = f"{start}；使用 {Path(paths[-1]).name}#output 的{goal['previous_output']}"
         if goal.get("output"):
             item["output"] = goal["output"]
-        write_json(target, item)
+        with publication_lock(dest):
+            target = save_candidate(target, item)
         items.append(item)
         paths.append(str(target))
     response = dict(candidates=items, candidate_paths=paths, questions=[q for item in items for q in item["questions"]])

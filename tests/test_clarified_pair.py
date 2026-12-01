@@ -1,0 +1,76 @@
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+
+from examples import computer_simulation, prepare_simulation
+from examples.pilot_simulation import Pilot
+from p0.public import invoke
+from p0.record_entry import decoder
+
+
+class ClarifiedPair(unittest.TestCase):
+    def test_multistep_input_rules_and_immutable_sources(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            trial = Pilot(Path(tmp) / "pilot", decoder({}))
+            trial.call("app-prepare", **prepare_simulation.make_request(trial.root))
+            pc = computer_simulation.make_request(trial.root)
+            pc["simulation"]["states"]["list"]["inputs"] = {"SIM-A001":"list"}
+            pc["events"].insert(0, dict(kind="input", value="SIM-A001"))
+            recording = trial.call("app-record", **pc)["recording"]
+            author = dict(action="transcribe", branch="android-appium")
+            computer = dict(author, mode="computer", recording=recording,
+                            annotations={"2":{"expected":"详情显示 SIM-A001"}})
+            first_pc = trial.call("test-case-authoring", **computer)
+            hand = trial.capture_finger(two_goals=True, typed=True)
+            phone = dict(author, mode="finger", video=hand["video"], touch=hand["touch"],
+                         anchors=[dict(event_id="T0001", frame=5), dict(event_id="T0004", frame=109)],
+                         observations=[dict(event_id="T0002", control="ime-commit", label="SIM-A001",
+                                            frame=14, bounds=[4,20,156,56], observed_xy=[55,38]),
+                                       dict(event_id="T0003", control="order", label="SIM-A001",
+                                            frame=68, bounds=[4,104,156,164], observed_xy=[80,133])])
+            original = trial.call("test-case-authoring", **phone)["candidate_paths"][0]
+            typed = dict(data_ref="试点数据", before_frame=13, before_text="",
+                         after_frame=16, after_text="SIM-A001", field="ORDER ID", public_test_data=True)
+            obs = phone["observations"]
+            bad = dict(phone, observations=[obs[0],dict(obs[1], typed_input=typed)])
+            def call(name, **req):
+                return invoke(name, dict(root=str(trial.root), **req))
+            self.assertEqual(call("test-case-authoring", **bad)["status"], "invalid")
+            for conflict in ({"after_frame": 68}, {"after_text": "WRONG"}, {"public_test_data": False}):
+                bad = dict(phone, observations=[dict(obs[0], typed_input=dict(typed, **conflict)), obs[1]])
+                self.assertEqual(call("test-case-authoring", **bad)["status"], "invalid")
+            pc_file = Path(first_pc["candidate_path"])
+            protected = [pc_file, pc_file.with_name("annotations.json"), Path(original), Path(hand["video"]), Path(hand["touch"])]
+            def hashes():
+                return [hashlib.sha256(path.read_bytes()).hexdigest() for path in protected]
+            original_hashes = hashes()
+            new = trial.call("test-case-authoring", **dict(phone, observations=[dict(obs[0], typed_input=typed),obs[1]]))
+            newer = new["candidate_paths"][0]
+            self.assertNotEqual(original, newer)
+            selection = dict(computer_candidate=str(pc_file), finger_candidate=newer)
+            rule = dict(step=1, expected="输入框显示 SIM-A001", source="模拟业务澄清记录 Q1")
+            rules = dict(computer=[rule], finger=[rule])
+            review = dict(action="begin_review", selected="finger", decisions={"1":"按键录入编号","2":"选择订单"}, **selection)
+            self.assertEqual(call("app-handoff", **review)["status"], "invalid")
+            report = trial.call("app-handoff", action="compare", step_rules=rules, **selection)
+            self.assertNotIn("input", report["rows"][0]["differences"])
+            self.assertEqual(report["rows"][0]["finger"]["input"], "SIM-A001")
+            self.assertEqual(report["rows"][1]["finger"]["input"], "")
+            result = trial.call("app-handoff", step_rules=rules, **review)
+            ident = dict(id=result["id"], version=1)
+            trial.review(ident)
+            publish = dict(action="publish", asset_root=str(trial.root / "assets"), branch=["组","产品","系统","模块","功能"], **ident)
+            packet = trial.call("app-handoff", **publish)
+            self.assertEqual(packet["case"]["steps"][0]["expected_sources"][0]["source"], rule["source"])
+            updated = trial.call("test-case-authoring", **dict(computer, annotations={"1":{"expected":"新版预期"}}))
+            self.assertNotEqual(updated["candidate_path"], str(pc_file))
+            revised_selection = dict(selection, computer_candidate=updated["candidate_path"])
+            self.assertEqual(trial.call("app-handoff", action="compare", **revised_selection)["rows"][0]["computer"]["expected"], "新版预期")
+            retried = trial.call("test-case-authoring", **dict(phone, observations=[dict(obs[0], typed_input=typed),obs[1]]))
+            self.assertEqual(retried["candidate_paths"], [newer])
+            self.assertEqual(trial.call("app-handoff", **publish), packet)
+            self.assertEqual(original_hashes, hashes())
+            frame = Path(newer).parent / report["rows"][0]["finger"]["input_evidence"][1]["file"]
+            frame.unlink()
+            self.assertEqual(call("app-handoff", step_rules=rules, **review)["status"], "invalid")

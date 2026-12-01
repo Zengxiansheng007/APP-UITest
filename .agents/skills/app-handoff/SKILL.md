@@ -15,6 +15,8 @@ description: 对照同一 Android 试点的电脑操控和手机手录候选，�
 
 ## Validation
 
+两端多步过程存在业务疑问时，一次集中澄清，在 compare 和 begin_review 中提交相同的 step_rules。例如 `{"finger":[{"step":1,"expected":"显示查询框","source":"模拟规则确认记录 Q1"}]}`。电脑端使用 computer 数组。逐条核对问题来源并填写预期，动作或原帧缺失时补录。选择转写返回的精确修订路径并保留原候选。发布会从两端原材料和记录的规则重新核验。
+
 使用已安装的 FFmpeg，运行 `python -m unittest discover -s tests -p test_handoff_entry.py`。用 open 重读已发布清单和文件摘要，核对版本、触点编号、分支数据及中文四列表格。
 
 ## Safety

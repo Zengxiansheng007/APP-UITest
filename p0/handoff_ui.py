@@ -39,7 +39,10 @@ def mount(parent, root):
     trace_row.pack(fill="x")
     trace = ttk.Combobox(trace_row, state="readonly")
     trace.pack(side="left", expand=True, fill="x")
-    ttk.Label(pane, text="逐步记录差异的裁决理由。请回原录制入口补齐证据并澄清未知预期。").pack(anchor="w")
+    ttk.Label(pane, text="逐步澄清业务规则（step_rules JSON，可留空）").pack(anchor="w")
+    rule_text = tk.StringVar()
+    ttk.Entry(pane, textvariable=rule_text).pack(fill="x")
+    ttk.Label(pane, text="逐步记录差异的裁决理由。现场证据缺失时请补录。").pack(anchor="w")
     decisions = ScrolledText(pane, height=4)
     decisions.pack(fill="x")
     review_row = ttk.Frame(pane)
@@ -96,7 +99,8 @@ def mount(parent, root):
         return response["result"]
 
     def candidates():
-        return {mode + "_candidate": str(path) for mode, path in zip(MODES, paths())}
+        return dict({mode + "_candidate": str(path) for mode, path in zip(MODES, paths())},
+                    step_rules=json.loads(rule_text.get() or "{}"))
 
     def comparisons():
         pc, phone = paths()

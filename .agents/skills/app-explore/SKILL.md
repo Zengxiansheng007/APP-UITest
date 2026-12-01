@@ -17,6 +17,8 @@ description: Use when Codex must explore a released Android P0 case through Appi
 
 ## Validation
 
+带设备画面的探索在 explorations/<attempt>/start.png 保存起点原件。若最后一次读值已收到而离线核验中断，保留 attempt，提交 action=recheck 继续核验这次回执。
+
 在项目目录运行 `python -m unittest discover -s tests -p test_appium_explore_entry.py`。正向样本应记录一次点击，详情独立读出 SIM-A001；错误详情保留实际值，权限不足或缺信号保留待验证及现场。
 
 ## Safety

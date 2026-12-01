@@ -71,6 +71,7 @@ def mount(parent, root):
     def transcribe(annotations=None):
         rec = current()
         result = rec.transcribe(annotations)
+        state["candidate_path"] = result["candidate_path"]
         events.delete(0, "end")
         for i, step in enumerate(result["steps"], 1):
             events.insert("end", f"{i}. {step['action']}  {step['gap']}")
@@ -121,7 +122,7 @@ def mount(parent, root):
     def show(phase):
         index = selected()
         rec = current()
-        step = read(rec.folder / "candidate.json")["steps"][index - 1]
+        step = read(Path(state["candidate_path"]))["steps"][index - 1]
         path = root / step["source"]
         event = read(path) if path.is_file() else {"started": "事件文件缺失"}
         for key, entry in fields.items():

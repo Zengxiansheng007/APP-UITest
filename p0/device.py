@@ -80,7 +80,10 @@ def persist_binding(root, record):
             raise
     try:
         try:
-            os.link(name, root / "pilot.json")  # Publish a complete binding without replacing a competing pilot.
+            if os.name == "nt":
+                os.rename(name, root / "pilot.json")  # Windows rename refuses an existing destination.
+            else:
+                os.link(name, root / "pilot.json")
         except FileExistsError:
             if load_pilot(root) != record:
                 raise ValueError("该目录已绑定另一试点，请为不同绑定使用新目录")
