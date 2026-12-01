@@ -32,8 +32,16 @@ def apk_digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def save_pilot(root, pilot):
-    record = {key: str(pilot.get(key, "")).strip() for key in FIELDS}
+def save_pilot(root, pilot, *, evidence_kind="live"):
+    root = Path(root)
+    if (root / "pilot.json").exists() and load_pilot(root).get("evidence_kind", "live") != evidence_kind:
+        raise ValueError("模拟与真机试点请使用各自的目录")
+    record = {}
+    for key in FIELDS:
+        value = pilot.get(key, "")
+        if not isinstance(value, str):
+            raise ValueError(f"请用文字填写{FIELDS[key]}")
+        record[key] = value.strip()
     for key, value in record.items():
         if not value and (key != "lookup" or record["mode"] == "write"):
             raise ValueError(f"请填写{FIELDS[key]}")
@@ -43,7 +51,7 @@ def save_pilot(root, pilot):
     path = Path(record["apk"]).resolve(strict=True)
     if path.suffix.lower() != ".apk" or not path.is_file():
         raise ValueError("请选择 APK 安装文件")
-    record.update(apk=str(path), apk_sha256=apk_digest(path))
+    record.update(apk=str(path), apk_sha256=apk_digest(path), evidence_kind=evidence_kind)
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=root, delete=False, mode="w", encoding="utf-8") as file:
