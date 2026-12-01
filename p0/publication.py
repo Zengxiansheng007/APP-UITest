@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from .case_projection import project
+
 
 ASSETS = ("source/source-case.v2.json", "tests/test-data.json", "human/human-view.md")
 
@@ -26,6 +28,7 @@ def read_active(root):
         if handoff[key] != manifest[key]:
             raise ValueError("所选用例、版本或试点与发布清单不符")
     if (manifest["schema"] != "app-uitest.release.v1" or manifest["state"] != "active"
+            or type(manifest["version"]) is not int
             or digest(root / "pilot.json") != manifest["pilot_sha256"]):
         raise ValueError("试点绑定或发布状态已变化")
     for name in ASSETS:
@@ -35,16 +38,14 @@ def read_active(root):
     source = json.loads((branch / ASSETS[0]).read_text(encoding="utf-8"))
     data = json.loads((branch / ASSETS[1]).read_text(encoding="utf-8"))
     case = handoff["case"]
-    if (source["schema_version"] != "ui-test.source-case.v2" or source["case_id"] != handoff["review_id"]
-            or source["case_version"] != handoff["version"] or source["title"] != case["title"]
-            or len(source["steps"]) != len(case["steps"])):
-        raise ValueError("发布源用例与所选版本不一致")
-    for authored, released in zip(case["steps"], source["steps"]):
-        if (authored["action"] != released["intent"] or authored["expected"] != released["expected_result"]
-                or authored["source"] not in released["evidence"]):
-            raise ValueError("业务步骤、预期或来源与发布源用例不符")
     if manifest.get("case_sha256") != case_digest(case):
         raise ValueError("已评审业务内容与发布清单不符")
+    expected_source, expected_data, expected_human = project(
+        case, handoff["review_id"], handoff["version"], manifest.get("branch_id"))
+    human = (branch / ASSETS[2]).read_text(encoding="utf-8")
+    if (case_digest(source) != case_digest(expected_source) or case_digest(data) != case_digest(expected_data)
+            or human not in (expected_human, expected_human + "\n")):
+        raise ValueError("发布源用例、分支数据或四列全文与所选版本不一致")
     return dict(handoff=handoff, manifest=manifest, branch=str(branch), source=source, data=data)
 
 
