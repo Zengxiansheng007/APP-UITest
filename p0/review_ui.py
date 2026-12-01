@@ -8,42 +8,7 @@ from tkinter.scrolledtext import ScrolledText
 from .review import ReviewStore, questions
 
 
-FIELDS = dict(title="用例标题", role="角色", preconditions="前置条件", data="测试数据",
-              source="材料来源", steps="业务步骤")
-STEP_FIELDS = dict(action="业务操作", expected="预期结果", source="步骤来源", data_refs="引用数据")
-STATES = dict(draft="待确认规则", rules_confirmed="待评审全文", final="已定稿")
-TEMPLATE = dict(title="", role="", preconditions="", data={}, source="手写材料",
-                steps=[dict(action="", expected="", source="手写材料第 1 步", data_refs=[])])
-
-
-def translate(case, to_chinese):
-    fields, steps = FIELDS, STEP_FIELDS
-    if not to_chinese:
-        fields = {value: key for key, value in fields.items()}
-        steps = {value: key for key, value in steps.items()}
-    if not isinstance(case, dict):
-        raise ValueError("请按中文模板填写用例对象")
-    result = {fields.get(k, k): v for k, v in case.items()}
-    name = "业务步骤" if to_chinese else "steps"
-    if not isinstance(result.get(name), list) or not all(isinstance(s, dict) for s in result[name]):
-        raise ValueError("业务步骤应是模板中的步骤列表")
-    result[name] = [{steps.get(k, k): v for k, v in step.items()} for step in result[name]]
-    return result
-
-
-def render_review(case, full):
-    lines = [case["title"]]
-    if full:
-        lines.extend((f"角色　{case['role']}", f"前置条件　{case['preconditions']}",
-                      f"材料来源　{case['source']}", "测试数据"))
-        lines.extend(f"  {k} = {v}" for k, v in case["data"].items())
-    for index, step in enumerate(case["steps"], 1):
-        lines.extend(("", f"步骤 {index}　{step['action']}", f"成功条件　{step['expected']}"))
-        for ref in step["data_refs"]:
-            lines.append(f"引用数据　{ref} = {case['data'][ref]}")
-        if full:
-            lines.append(f"步骤来源　{step['source']}")
-    return "\n".join(lines)
+from .review_format import STATES, TEMPLATE, render_review, translate
 
 
 def mount(parent, root):

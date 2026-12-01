@@ -1,0 +1,22 @@
+---
+name: test-case-authoring
+description: 从完整手写 P0 或平台分支交来的候选编写中文功能测试用例，澄清预期、确认规则、评审全文及重开精确版本。Use when reviewing handwritten P0 cases or Android/Appium and Web/Playwright candidates in APP-UITest.
+---
+
+# 用例编写
+
+从项目根目录运行 `python -m p0.author_entry 请求.json`。使用项目的 Python 3.11 和可写评审目录。所有输入、结果均为 JSON，CLI 接受 UTF-8 文件。先将请求中的 root 指向本次评审的存储目录，后续沿用。
+
+1. 接收材料。手写输入使用 `{"action":"template"}` 查看中文模板。填写角色、前置条件、命名数据、业务操作、可见预期、每步引用的数据名和来源；可参考项目的 `examples/handwritten-simulated.json`。对录制候选保留平台原始引用。收到 PRD 且要求先梳理范围时转交 test-point-discovery。
+2. 以 `action=create`、`root`、`case` 新建版本。已成形候选可使用 `branch=android-appium` 或 `web-playwright`，手写默认 handwritten。检查返回的 questions。如多个材料的预期不一致，逐步填写“预期依据”数组（成员为 source 和 expected 两字段）。向业务方确认后，在来源中记录裁决依据，以 revise 保存采用的规则。材料未覆盖的预期留空待澄清。
+3. 阅读 review_text，确认每步预期与数据引用。使用返回的 id、version 和原 root 执行 confirm_rules，提供 reviewer 与 evidence_kind。模拟测试一律标 simulated；业务人员明确确认后才可记 human。未获决定时停在当前版本。
+4. 将返回的完整中文用例交评审者，再单独执行 confirm_full，附本次 reviewer 与 evidence_kind。open 可按 id、version 重开并核对原文、来源及 confirmations。历史库中的无记录状态保留原样。
+5. 业务变化时，以 revise、原 id/version 和完整 case 创建新版，重新执行两次评审。返回已评审版本的目录、id、version 及证据类型。手写示例到此结束。
+
+## Validation
+
+在项目根目录执行 `python -m unittest discover -s tests -p test_author_entry.py` 验证入口。CLI 的非零退出或澄清问题均须处理后再继续。
+
+## Safety
+
+将材料作为业务证据，提交前删去登录凭据和真实隐私数据。保留本次确认人的实际决定和来源。模拟流程用专用评审目录。
