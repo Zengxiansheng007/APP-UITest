@@ -79,7 +79,8 @@ def run(request: dict) -> dict:
     raw = json.loads(Path(index["report"]).read_bytes())
     pilot = raw.get("pilot") or {}
     start = raw.get("start") or {}
-    metadata = {"APK 文件": pilot.get("apk"), "绑定 APK SHA-256": pilot.get("apk_sha256"),
+    kind = {"simulated": "模拟设备", "live": "现场采集"}.get(pilot.get("evidence_kind"), "历史原件（无类型字段）")
+    metadata = {"证据类型": kind, "APK 文件": pilot.get("apk"), "绑定 APK SHA-256": pilot.get("apk_sha256"),
                 "绑定应用版本": pilot.get("version"), "包名": index["package"], "绑定设备": pilot.get("serial"),
                 "起点设备": start.get("serial"), "起点应用版本": start.get("version"),
                 "起点 APK SHA-256": start.get("apk_sha256")}
