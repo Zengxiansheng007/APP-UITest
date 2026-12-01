@@ -162,6 +162,7 @@ def advance(folder, trace, value):
             raise ObservationGap("独立读值与同次控件树不一致，请重新观察")
         result["actual"] = actual
         if actual != plan["expected"] and time.time() < trace["deadline"]:
+            step.setdefault("attempts", []).append(dict(plan=plan, result=dict(result)))
             source(trace, "after")
             return
         request = dict(root=str(folder.parent.parent), attempt=folder.name, kind="exploration",
@@ -253,4 +254,3 @@ def run(request: dict) -> dict:
             return persist(folder, trace)
     finally:
         lock.close()
-

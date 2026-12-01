@@ -18,6 +18,16 @@ class AppiumExploreTests(unittest.TestCase):
             trace, _ = inspect_trace(temp, result["report"])
             self.assertEqual(trace["evidence_kind"], "simulated")
 
+    def test_delayed_detail_rechecks_without_tapping_again(self):
+        from examples.explore_simulation import make_trial, drive
+        with tempfile.TemporaryDirectory() as temp:
+            request = make_trial(Path(temp))
+            request["plans"][0]["timeout_s"] = 30
+            state, calls = drive(request, "delayed")
+            self.assertEqual(state["status"], "passed")
+            self.assertEqual(calls.count("appium_get_element_attribute"), 2)
+            self.assertEqual(calls.count("appium_gesture"), 1)
+
     def test_mismatch_missing_ambiguous_and_delivery_errors_leave_inspectable_evidence(self):
         from examples.explore_simulation import make_trial, drive
         with tempfile.TemporaryDirectory() as temp:
@@ -60,4 +70,3 @@ class AppiumExploreTests(unittest.TestCase):
             self.assertEqual(proposed["result"]["proposal"]["suggestion"], "查找订单行")
             adjusted = invoke("app-explore", dict(common, action="refine", target=request["plans"][0]["target"]))
             self.assertNotEqual(adjusted["result"]["next"]["token"], state["next"]["token"])
-

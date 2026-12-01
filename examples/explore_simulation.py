@@ -84,6 +84,7 @@ def drive(request, fault=None):
     state = call(request)
     tapped = False
     calls = []
+    reads = 0
     while state.get("next"):
         outgoing = state["next"]
         tool = outgoing["tool"].split("__")[-1]
@@ -92,8 +93,10 @@ def drive(request, fault=None):
                 tool == "appium_gesture" and fault == "permission"):
             receipt = dict(isError=True, content=[dict(type="text", text="模拟权限不足")])
         else:
-            value = result_for(tool, outgoing["arguments"], tapped, fault)
+            current_fault = "mismatch" if fault == "delayed" and reads == 0 else fault
+            value = result_for(tool, outgoing["arguments"], tapped, current_fault)
             receipt = dict(content=[dict(type="text", text=value if isinstance(value, str) else json.dumps(value))])
+            reads += (tool == "appium_get_element_attribute")
         tapped = tapped or (tool == "appium_gesture" and not receipt.get("isError"))
         state = call(dict(request, action="reply", attempt=state["attempt"], tool=outgoing["tool"],
                           token=outgoing["token"], receipt=receipt))
@@ -103,8 +106,10 @@ def drive(request, fault=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("empty_directory", type=Path)
-    parser.add_argument("--fault", choices=["mismatch", "missing", "ambiguous", "permission"])
+    parser.add_argument("--fault", choices=["mismatch", "missing", "ambiguous", "permission", "delayed"])
     args = parser.parse_args()
-    result, calls = drive(make_trial(args.empty_directory), args.fault)
+    request = make_trial(args.empty_directory)
+    if args.fault == "delayed":
+        request["plans"][0]["timeout_s"] = 30
+    result, calls = drive(request, args.fault)
     print(json.dumps(dict(result=result, calls=calls), ensure_ascii=False, indent=2))
-
