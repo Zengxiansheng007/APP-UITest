@@ -49,6 +49,15 @@ class RecordEntryTest(unittest.TestCase):
                     self.assertEqual(raw.read_text(), pair["raw_getevent"])
                     if fault == "limit":
                         self.assertIn("上限", result["notices"][-1])
+            resumed_raw = base / "next-segment.txt"
+            resumed_raw.write_text(raw.read_text().replace("[ 10.", "[ 12."))
+            resumed = invoke("app-record", dict(root=root, mode="finger", evidence_kind="simulated",
+                             previous_touch=result["touch"], simulation=dict(options, start_device_ms=12000,
+                             getevent=str(resumed_raw))))["result"]
+            continued = json.loads(Path(resumed["touch"]).read_text("utf-8"))
+            self.assertEqual("complete", continued["state"])
+            self.assertEqual(result["recording_id"], continued["previous_segment"]["recording_id"])
+            self.assertEqual(1040, continued["previous_segment"]["gap_ms"])
             with raw.open("a") as stream:
                 stream.write("[ 10.980000] EV_ABS ABS_MT_TRACKING_ID 00000002\n"
                              "[ 10.990000] EV_ABS ABS_MT_TRACKING_ID ffffffff\n"
