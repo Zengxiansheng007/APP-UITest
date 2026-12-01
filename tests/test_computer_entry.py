@@ -17,10 +17,9 @@ class ComputerEntryTests(unittest.TestCase):
 
     def test_reopen_and_transcribe_simulated_order_row_from_event(self):
         from examples.computer_simulation import make_request
-        from p0.computer_entry import run
-        saved = run(make_request(self.root))
+        saved = invoke("app-record", make_request(self.root))["result"]
         ref = dict(root=str(self.root), mode="computer", recording=saved["recording"])
-        reopened = run(dict(ref, action="open"))
+        reopened = invoke("app-record", dict(ref, action="open"))["result"]
         self.assertEqual(reopened["event_count"], 1)
         self.assertEqual(reopened["evidence_kind"], "simulated")
         request = dict(ref, action="transcribe", branch="android-appium")
@@ -51,9 +50,8 @@ class ComputerEntryTests(unittest.TestCase):
 
     def test_tap_outside_row_keeps_the_list_as_observed(self):
         from examples.computer_simulation import make_request
-        from p0.computer_entry import run
         request = make_request(self.root)
         request["events"][0]["x"] = 1
-        saved = run(request)
+        saved = invoke("app-record", request)["result"]
         event = json.loads((self.root / saved["recording"] / "event-0001.json").read_text(encoding="utf-8"))
         self.assertEqual(event["observed_after"]["page"], "list")
