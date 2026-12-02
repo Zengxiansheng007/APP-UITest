@@ -7,8 +7,8 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import time
 import sys
-import threading
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -132,8 +132,108 @@ class TerminalTransport:
         raise AssertionError(cmd)
 
 
+def run_windows_console_fixture():
+    """Run the release worker in its own Win32 console with only its Android transport simulated."""
+    import ctypes
+    envelope = Path(sys.argv[1])
+    transport = TerminalTransport(envelope.parents[2] / "synthetic.mp4", None)
+    transport.recording = envelope.parent.name
+    transport.remote = "/data/local/tmp/p0-" + transport.recording
+    decoder_probe = record_entry.video_info
+    real_sleep = time.sleep
+    sent = []
+
+    def ctrl_c(phase):
+        if not ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, 0):  # CTRL_C_EVENT, this console only.
+            raise ctypes.WinError()
+        real_sleep(.15)  # Give the console's asynchronous control handler time to deliver SIGINT.
+        sent.append(phase)
+
+    def tick(seconds):
+        if seconds == .35 and not sent:
+            ctrl_c("ready")
+        else:
+            real_sleep(seconds)
+
+    def decode(path, request):
+        if request.get("repeat_stop"):
+            ctrl_c("sealing")
+        return decoder_probe(path, request)
+
+    with (patch.object(record_live, "subprocess", SimpleNamespace(
+              Popen=transport.spawn, CREATE_NEW_PROCESS_GROUP=subprocess.CREATE_NEW_PROCESS_GROUP,
+              list2cmdline=subprocess.list2cmdline, SubprocessError=subprocess.SubprocessError)),
+          patch.object(record_live, "adb", transport.adb),
+          patch.object(record_live, "time", SimpleNamespace(sleep=tick, monotonic=time.monotonic)),
+          patch.object(record_entry, "video_info", decode)):
+        record_live.main()
+    print(json.dumps(sent))
+
+
 class TerminalCaptureTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "requires an isolated Win32 console")
+    def test_windows_control_events_publish_receipt(self):
+        real_spawn = subprocess.Popen
+        ffmpeg = record_entry.decoder({})
+        with TemporaryDirectory() as root:
+            root = Path(root)
+            subprocess.run([ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i",
+                            "color=size=32x64:duration=1:rate=25", str(root / "synthetic.mp4")], check=True)
+            (root / "pilot.json").write_text(json.dumps(dict(serial=TerminalTransport.serial, evidence_kind="live")))
+
+            def launch(command, *, cwd, creationflags):
+                self.assertEqual(command[:3], [sys.executable, "-m", "p0.record_live"])
+                self.assertEqual(creationflags, subprocess.CREATE_NEW_CONSOLE)
+                startup = subprocess.STARTUPINFO()
+                startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW  # Keep the fixture console hidden.
+                startup.wShowWindow = subprocess.SW_HIDE
+                fixture = ("import sys; sys.path.insert(0,'tests'); "
+                           "from test_record_terminal import run_windows_console_fixture; run_windows_console_fixture()")
+                return real_spawn([sys.executable, "-c", fixture, command[-1]], cwd=cwd, creationflags=creationflags,
+                                  startupinfo=startup, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT)
+
+            for repeat, damaged in ((False, False), (True, False), (True, True)):
+                with self.subTest(repeat=repeat, damaged=damaged):
+                    if damaged:
+                        (root / "synthetic.mp4").write_bytes(b"truncated capture")
+                    children = []
+                    def spawn(*args, **kwargs):
+                        children.append(launch(*args, **kwargs))
+                        return children[-1]
+                    with patch.object(record_entry, "subprocess", SimpleNamespace(
+                            Popen=spawn, CREATE_NEW_CONSOLE=subprocess.CREATE_NEW_CONSOLE)):
+                        result = invoke("app-record", dict(root=str(root), evidence_kind="live", mode="finger",
+                                        manual_requested=True, device_path=TerminalTransport.node, time_limit_s=10,
+                                        ffmpeg=ffmpeg, repeat_stop=repeat))["result"]
+                    child, = children
+                    try:
+                        output = child.communicate(timeout=25)[0]
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                            child.communicate()
+                    self.assertEqual(child.returncode, 0, output)
+                    expected = ["ready", "sealing"] if repeat else ["ready"]
+                    self.assertTrue(output.rstrip().endswith(json.dumps(expected).encode()), output)
+                    receipt = json.loads(Path(result["result"]).read_text("utf-8"))
+                    self.assertEqual(receipt["state"], "partial" if damaged else "complete", receipt)
+                    self.assertTrue(Path(receipt["video"]).is_file())
+                    pair = json.loads(Path(receipt["touch"]).read_text("utf-8"))
+                    self.assertEqual(pair["state"], receipt["state"])
+                    self.assertEqual(pair["raw_getevent"], TerminalTransport.raw.decode())
+                    if damaged:
+                        self.assertIn("解码", receipt["reason"])
+                    else:
+                        self.assertEqual((pair["last_touch_device_ms"], pair["video"]["frame_count"]), (10300, 25))
+
     def test_public_console_with_fake_serial_owned_processes(self):
+        real_video_info = record_entry.video_info
+        def verify_after_stop(path, request):
+            if fault == "repeat-stop":
+                signal.getsignal(signal.SIGINT)(signal.SIGINT, None)  # Ctrl+C during post-stop validation.
+            return real_video_info(path, request)
+
         ffmpeg = record_entry.decoder({})
         with TemporaryDirectory() as root:
             root = Path(root)
@@ -141,7 +241,7 @@ class TerminalCaptureTest(unittest.TestCase):
             subprocess.run([ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i",
                             "color=size=32x64:duration=1:rate=25", str(source)], check=True)
             (root / "pilot.json").write_text(json.dumps(dict(serial=TerminalTransport.serial, evidence_kind="live")))
-            for fault in (None, "permission", "wrong-fd", "empty-video", "early-stop", "rotation", "limit",
+            for fault in (None, "repeat-stop", "permission", "wrong-fd", "empty-video", "early-stop", "rotation", "limit",
                           "exited", "foreign-owner", "no-consent", "read-denied", "write-denied", "restore-disconnected"):
                 with self.subTest(fault=fault):
                     transport = TerminalTransport(source, fault)
@@ -153,10 +253,9 @@ class TerminalCaptureTest(unittest.TestCase):
                     native_proc = SimpleNamespace(Popen=transport.spawn, CREATE_NEW_PROCESS_GROUP=0x200,
                                                   list2cmdline=subprocess.list2cmdline, SubprocessError=subprocess.SubprocessError)
                     # Drive the real SIGINT handler from a synthetic console tick after both streams are ready.
-                    class ConsoleStop(threading.Event):
-                        def wait(self, timeout):
+                    def tick(seconds):
+                        if seconds == .35:
                             signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
-                            return self.is_set()
 
                     old_handler = signal.getsignal(signal.SIGINT)
                     output = io.StringIO()
@@ -165,11 +264,11 @@ class TerminalCaptureTest(unittest.TestCase):
                     if fault != "no-consent" and old != "1":
                         request["allow_temporary_show_touches"] = True
                     with (patch.object(record_entry, "subprocess", entry_proc),
+                          patch.object(record_entry, "video_info", verify_after_stop),
                           patch.object(record_entry, "os", SimpleNamespace(name="nt", environ=os.environ)),
                           patch.object(record_live, "subprocess", native_proc),
                           patch.object(record_live, "adb", transport.adb),
-                          patch.object(record_live, "threading", SimpleNamespace(Event=ConsoleStop)),
-                          patch.object(record_live, "time", SimpleNamespace(sleep=lambda _: None,
+                          patch.object(record_live, "time", SimpleNamespace(sleep=tick,
                                        monotonic=Mock(side_effect=[0, 1, 14]))),
                           redirect_stdout(output), redirect_stderr(output)):
                         launched = invoke("app-record", request)["result"]
@@ -181,7 +280,7 @@ class TerminalCaptureTest(unittest.TestCase):
                     ready = not before_spawn and fault not in ("wrong-fd", "empty-video", "early-stop")
                     self.assertEqual(ready, result["ready"])
                     self.assertEqual(ready, "可以开始" in output.getvalue())
-                    self.assertEqual("partial" if fault else "complete", result["state"], result)
+                    self.assertEqual("complete" if fault in (None, "repeat-stop") else "partial", result["state"], result)
                     self.assertIs(old_handler, signal.getsignal(signal.SIGINT))
                     if fault == "restore-disconnected":
                         self.assertIn("重连原设备后执行", result["reason"])
@@ -216,7 +315,7 @@ class TerminalCaptureTest(unittest.TestCase):
                     else:
                         self.assertEqual([transport.remote + ext for ext in (".mp4", ".getevent.pid",
                                                                              ".screenrecord.pid")], transport.removed)
-                    if fault is None:
+                    if fault in (None, "repeat-stop"):
                         self.assertEqual([10100, 10400], pair["valid_device_ms"])
                         self.assertEqual(10300, pair["last_touch_device_ms"])
                     elif ready:
