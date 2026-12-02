@@ -99,8 +99,12 @@ def mount(parent, root):
         return response["result"]
 
     def candidates():
-        return dict({mode + "_candidate": str(path) for mode, path in zip(MODES, paths())},
-                    step_rules=json.loads(rule_text.get() or "{}"))
+        pc, phone = paths()
+        params = dict(computer_candidate=str(pc), finger_candidate=str(phone),
+                      step_rules=json.loads(rule_text.get() or "{}"))
+        if json.loads(phone.read_text(encoding="utf-8")).get("functional_case"):
+            params["functional_view"] = True
+        return params
 
     def comparisons():
         pc, phone = paths()
@@ -132,6 +136,9 @@ def mount(parent, root):
                 lines.append(f"来源：{step['source']}　{step['gap'] or ''}")
                 traces.extend(step["traces"])
             lines.append("")
+        for mode in MODES:
+            for question in report["sources"][mode].get("questions", []):
+                lines.append(f"{LABEL[mode]}待澄清：{question}")
         output.configure(state="normal")
         output.delete("1.0", "end")
         output.insert("1.0", "\n".join(lines))

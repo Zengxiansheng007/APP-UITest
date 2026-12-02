@@ -46,6 +46,36 @@ class PublicInputCandidate(unittest.TestCase):
             self.assertEqual(case["data"][step["data_refs"][0]], "01")
             for event in ("T0002", "T0003"):
                 self.assertIn(event, step["source"])
+            import tkinter as tk
+            from tkinter import ttk
+            from unittest.mock import patch
+            from p0.handoff_ui import mount
+            from test_review_ui import click, descendants
+            window = tk.Tk()
+            self.addCleanup(window.destroy)
+            window.withdraw()
+            pane = mount(window, trial.root)
+            boxes = [w for w in descendants(pane) if isinstance(w, ttk.Combobox)]
+            for box, file in zip(boxes, [computer["candidate_path"], response["candidate_paths"][0]]):
+                box.set(Path(file).relative_to(trial.root / "recordings").as_posix())
+            with patch("tkinter.messagebox.showerror", side_effect=AssertionError):
+                click(pane, "逐项对照")
+            shown = next(w for w in descendants(pane) if isinstance(w, tk.Text)).get("1.0", "end")
+            self.assertIn(step["action"], shown)
+            self.assertNotIn("步骤 2", shown)
+            from p0.finger_ui import show_transcription
+            transcription = show_transcription(window, response)
+            tabs = next(w for w in descendants(transcription) if isinstance(w, ttk.Notebook))
+            first_tab, raw_tab = tabs.tabs()
+            self.assertEqual(tabs.select(), first_tab)
+            full_view = tabs.nametowidget(first_tab).get("1.0", "end")
+            self.assertIn(step["action"], full_view)
+            self.assertIn(case["role"], full_view)
+            for stale in set(candidate["questions"]) - set(candidate["functional_questions"]):
+                self.assertNotIn(stale, full_view)
+            tabs.select(raw_tab)
+            raw_text = next(w for w in descendants(tabs.nametowidget(raw_tab)) if isinstance(w, tk.Text))
+            self.assertIn(candidate["steps"][0]["action"], raw_text.get("1.0", "end"))
             report = trial.call("app-handoff", action="compare", functional_view=True,
                                 finger_candidate=response["candidate_paths"][0], computer_candidate=computer["candidate_path"])
             row, = report["rows"]
@@ -54,7 +84,19 @@ class PublicInputCandidate(unittest.TestCase):
             request = dict(functional_view=True, selected="finger", decisions={"1": "模拟核对完整录入值"},
                            finger_candidate=response["candidate_paths"][0], computer_candidate=computer["candidate_path"],
                            step_rules={"computer": [dict(step=1, expected="输入框显示 01", source="模拟公开输入规则")]})
-            draft = trial.call("app-handoff", action="begin_review", **request)
+            import json
+            from p0.review import ReviewStore
+            rule_entry = next(w for w in descendants(pane) if isinstance(w, ttk.Entry)
+                             and not isinstance(w, ttk.Combobox))
+            rule_entry.insert(0, json.dumps(request["step_rules"]))
+            with patch("tkinter.messagebox.showerror", side_effect=AssertionError):
+                click(pane, "逐项对照")
+                notes = [w for w in descendants(pane) if isinstance(w, tk.Text)][1]
+                notes.delete("1.0", "end")
+                notes.insert("1.0", json.dumps(request["decisions"]))
+                boxes[3].current(1)
+                click(pane, "将选定候选送评")
+            draft, = ReviewStore(trial.root).versions()
             identity = dict(id=draft["id"], version=draft["version"])
             trial.review(identity)
             published = trial.call("app-handoff", action="publish", **identity,

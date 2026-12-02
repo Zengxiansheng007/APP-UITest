@@ -56,10 +56,11 @@ def phone_source(root, path, pilot, binding, request):
         raise ValueError("手机候选缺少独立中段触点核验结果，请从双原件重新转写")
     checks = {c["event_id"]: c for c in alignment["checks"]}
     anchors = item.get("alignment_anchors", pair.get("anchors"))
-    if anchors or pair["evidence_kind"] != "simulated":
-        times, _, _ = observations(video, pair, dict(ffmpeg=request.get("ffmpeg")))
-    else:
-        times = [pair["video"]["first_pts_ms"]]
+    times, _, _ = observations(video, pair, request, decode_markers=False)
+    for check in alignment["checks"]:
+        frame = check.get("frame")
+        if type(frame) != int or not 0 <= frame < len(times) or check.get("observed_ms") != times[frame]:
+            raise ValueError("独立观察的帧号与原视频帧时间不符")
     clock = frame_clock(video, pair, times, list(contacts.values()), anchors, request)
     used = set()
     if not item["steps"] or len(case["steps"]) != len(item["steps"]):
@@ -105,6 +106,9 @@ def phone_source(root, path, pilot, binding, request):
             if [f["frame"] for f in frames] != indices or not indices[0] < indices[1] < indices[2]:
                 raise ValueError("缺少输入框前后与按键的原帧引用")
             for frame in frames:
+                at = frame["frame"]
+                if type(at) != int or not 0 <= at < len(times) or frame["video_ms"] != times[at]:
+                    raise ValueError("键入证据的帧号与原视频帧时间不符")
                 name = f"inspection/frame-{frame['frame']}-{frame['video_ms']}ms.png"
                 file = folder / name
                 if frame["file"] != name or file.resolve() != file or digest(file) != frame["sha256"]:

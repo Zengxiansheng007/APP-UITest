@@ -32,11 +32,14 @@ def decoder(request):
     return executable
 
 
+FFMPEG_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+
 def video_info(video, request, include_times=False):
     # Decode all frames. Container duration alone can outlive the last decodable frame.
     proc = subprocess.run([decoder(request), "-nostdin", "-xerror", "-i", str(video), "-map",
                            "0:v:0", "-vf", "showinfo", "-an", "-f", "null", "-"],
-                          capture_output=True, timeout=180, creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+                          capture_output=True, timeout=180, creationflags=FFMPEG_PROCESS_GROUP)
     output = proc.stderr.decode("utf-8", "replace")
     frames = re.findall(r"\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:([-\d.e+]+).*?\bs:(\d+)x(\d+)", output)
     if proc.returncode or not frames:
