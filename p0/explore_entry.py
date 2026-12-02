@@ -217,8 +217,11 @@ def begin_identity_pull(folder, trace):
 
 def verify_identity_pull(trace, value):
     check = trace["identity_check"]
-    if not isinstance(value, dict) or value.get("remotePath", check["remote_path"]) != check["remote_path"]:
+    if not isinstance(value, dict) or value.get("remotePath") != check["remote_path"]:
         raise ObservationGap("Appium 文件读回路径与本次核对不符")
+    platform = value.get("platform")
+    if not isinstance(platform, str) or platform.casefold() != "android":
+        raise ObservationGap("Appium 文件读回回执缺少有效的 Android 平台标识")
     encoded = value.get("contentBase64")
     if not isinstance(encoded, str) or len(encoded) != 44:
         raise ObservationGap("缺少本次会话设备核对文件内容")
