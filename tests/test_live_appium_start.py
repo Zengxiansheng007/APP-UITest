@@ -37,7 +37,8 @@ class LiveAppiumStartTests(unittest.TestCase):
                 return dict(req['observation'], texts=texts)
 
             for fault in ('wrong-session', 'wrong-serial', 'conflicting-serial', 'wrong-device', 'wrong-path',
-                          'old-token', 'cleanup-error', 'hidden', 'wrong-start', 'ready'):
+                          'missing-path', 'wrong-platform', 'missing-platform', 'old-token', 'cleanup-error',
+                          'hidden', 'wrong-start', 'ready'):
                 stored = {}
                 def adb(*args):
                     self.assertEqual(args[:2], ('-s', serial))
@@ -83,12 +84,23 @@ class LiveAppiumStartTests(unittest.TestCase):
                         self.assertEqual(cancelled['result']['status'], 'blocked')
                         self.assertFalse(stored)
                         continue
-                    data = b'other' if fault == 'wrong-device' else stored[path]
-                    state = reply(state, json.dumps(dict(remotePath='other' if fault == 'wrong-path' else path,
-                                          contentBase64=base64.b64encode(data).decode())))
-                    if fault in ('wrong-device', 'wrong-path', 'cleanup-error'):
+                    data = stored[path]
+                    if fault == 'wrong-device':
+                        data = bytes([data[0] ^ 1]) + data[1:]  # Preserve length to exercise digest verification.
+                    pull = dict(remotePath='other' if fault == 'wrong-path' else path,
+                                platform='iOS' if fault == 'wrong-platform' else 'android',
+                                contentBase64=base64.b64encode(data).decode())
+                    if fault == 'missing-path':
+                        del pull['remotePath']
+                    if fault == 'missing-platform':
+                        del pull['platform']
+                    state = reply(state, json.dumps(pull))
+                    if fault in ('wrong-device', 'wrong-path', 'missing-path', 'wrong-platform',
+                                 'missing-platform', 'cleanup-error'):
                         self.assertEqual((state['status'], state['next']), ('blocked', None))
                         self.assertEqual(bool(stored), fault == 'cleanup-error')
+                        if fault == 'wrong-device':
+                            self.assertIn('核对文件不一致', state['result']['reason'])
                         continue
                     self.assertFalse(stored)
                     self.assertEqual(state['next']['tool'].split('__')[-1], 'appium_get_page_source')
