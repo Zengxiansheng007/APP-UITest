@@ -58,7 +58,7 @@ def validate_screenshot(png):
     raise ValueError("PNG 文件结尾被截断")
 
 
-def check(request: dict) -> dict:
+def check(request: dict, *, page_source=None) -> dict:
     kind = request["evidence_kind"]
     if kind not in ("simulated", "live"):
         raise ValueError("请选择 simulated 或 live 证据")
@@ -78,7 +78,12 @@ def check(request: dict) -> dict:
     differences = []
     if device.apk_digest(pilot["apk"]) != pilot["apk_sha256"]:
         differences.append("APK 文件已变更，请重新绑定")
-    observed = request["observation"] if kind == "simulated" else device.observe(pilot)
+    if kind == "simulated":
+        observed = request["observation"]
+    elif page_source is None:
+        observed = device.observe(pilot)
+    else:
+        observed = device.observe(pilot, page_source=page_source)
     if not isinstance(observed, dict) or not isinstance(observed.get("texts"), list):
         raise ValueError("页面观察必须包含可见文字列表 texts")
     if isinstance(observed.get("screenshot"), bytes):

@@ -86,7 +86,7 @@ def render_script(trace, bindings, path, root):
     source += [f"{name} = {pformat(value, width=96)}" for name, value in constants.items()]
     source += [inspect.getsource(func) for func in (
         device.encode_input_text, device.apk_digest, device.validate_package, device.adb, device.list_devices,
-        device.check_start, device.observe, explore.ObservationGap, explore.AndroidDevice,
+        device.check_start, device.visible_texts, device.observe, explore.ObservationGap, explore.AndroidDevice,
         explore.validate, explore.locate, explore.run_step)]
     if trace["evidence_kind"] == "simulated":
         from examples import replay_device
