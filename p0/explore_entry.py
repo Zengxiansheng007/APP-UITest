@@ -1,9 +1,12 @@
 """Drive an Appium MCP exploration one correlated call and receipt at a time."""
+import base64
 import json
 import hashlib
 from pathlib import Path
 import re
 import sqlite3
+import secrets
+import tempfile
 import time
 from uuid import uuid4
 import xml.etree.ElementTree as ET
@@ -189,6 +192,42 @@ def persist(folder, trace):
                 route=trace.get("route"), proposal=trace.get("proposal"))
 
 
+def remove_identity_file(folder, trace):
+    path = f"/data/local/tmp/p0-identity-{folder.name}.bin"
+    device.adb("-s", trace["pilot"]["serial"], "shell", "rm", "-f", path)
+    trace["identity_check"]["cleanup"] = "removed"
+
+
+def begin_identity_pull(folder, trace):
+    challenge = secrets.token_bytes(32)
+    path = f"/data/local/tmp/p0-identity-{folder.name}.bin"
+    trace["identity_check"].update(method="adb-push-appium-pull", sha256=hashlib.sha256(challenge).hexdigest(),
+                                   remote_path=path, cleanup="pending")
+    issue(trace, "identity_pull", "appium_mobile_file", action="pull", remotePath=path)
+    persist(folder, trace)  # Make an interrupted transfer recoverable by its attempt ID.
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        local = Path(temp) / "challenge.bin"
+        local.write_bytes(challenge)
+        try:
+            device.adb("-s", trace["pilot"]["serial"], "push", str(local), path)
+        except (RuntimeError, OSError):
+            remove_identity_file(folder, trace)
+            raise
+
+
+def verify_identity_pull(trace, value):
+    check = trace["identity_check"]
+    if not isinstance(value, dict) or value.get("remotePath", check["remote_path"]) != check["remote_path"]:
+        raise ObservationGap("Appium 文件读回路径与本次核对不符")
+    encoded = value.get("contentBase64")
+    if not isinstance(encoded, str) or len(encoded) != 44:
+        raise ObservationGap("缺少本次会话设备核对文件内容")
+    actual_sha = hashlib.sha256(base64.b64decode(encoded, validate=True)).hexdigest()
+    if actual_sha != check["sha256"]:
+        raise ObservationGap("Appium 读回与目标 ADB 设备的核对文件不一致")
+    check["observed_sha256"] = actual_sha
+
+
 def advance(folder, trace, value):
     phase = trace["phase"]
     step = active_step(trace)
@@ -197,14 +236,22 @@ def advance(folder, trace, value):
         identity = value if isinstance(value, dict) else {}
         identifiers = [identity[key] for key in ("udid", "serial", "serialNumber", "realDeviceSerial")
                        if isinstance(identity.get(key), str) and identity[key]]
-        if trace.get("dashboard_serial") and (identifiers or identity.get("androidId")):
-            identifiers.append(trace["dashboard_serial"])
-        trace["identity_check"] = dict(sessionId=trace["session"], expected_serial=trace["pilot"]["serial"],
-                                       observed_serials=identifiers)
-        if not identifiers or any(identifier != trace["pilot"]["serial"] for identifier in identifiers):
+        serial = trace["pilot"]["serial"]
+        dashboard = trace.get("dashboard_serial")
+        trace["identity_check"] = dict(sessionId=trace["session"], expected_serial=serial, observed_serials=identifiers)
+        if (dashboard and dashboard != serial) or any(identifier != serial for identifier in identifiers):
             raise ObservationGap("Appium 会话未返回与试点设备一致的序列号")
-        trace["session_device"] = dict(sessionId=trace["session"], serial=identifiers[0])
+        if not identifiers:
+            if trace["evidence_kind"] != "live" or not dashboard or not identity.get("androidId"):
+                raise ObservationGap("Appium 会话未提供与试点设备一致的身份依据")
+            begin_identity_pull(folder, trace)
+            return
+        trace["session_device"] = dict(sessionId=trace["session"], serial=serial)
         source(trace, "start" if trace["start"] is None else "before")
+    elif phase == "identity_pull":
+        verify_identity_pull(trace, value)
+        trace["session_device"] = dict(sessionId=trace["session"], serial=trace["pilot"]["serial"])
+        source(trace, "start")
     elif phase in ("start", "before", "after"):
         raw = value.get("source") if isinstance(value, dict) else value
         if not isinstance(raw, str):
@@ -314,9 +361,14 @@ def run(request: dict) -> dict:
             step = active_step(trace)
             result = step["result"]
             action = request["action"]
+            if action == "cancel_identity" and trace["phase"] == "identity_pull":
+                remove_identity_file(folder, trace)
+                trace.update(next=None, status="blocked", route="app-prepare")
+                result.update(status="pending", reason="设备核对已取消")
+                return persist(folder, trace)
             if trace.get("phase") == "start" and action != "reply":
                 raise ValueError("请先完成本次会话起点核对")
-            if not trace.get("session_device") and (trace.get("phase") != "identity" or action != "reply"):
+            if not trace.get("session_device") and (trace.get("phase") not in ("identity", "identity_pull") or action != "reply"):
                 raise ValueError("请回 app-prepare 核对本次 Appium 会话与设备序列号")
             if action == "refine":
                 if result["action_state"] != "not-sent" or trace["status"] not in ("pending", "running"):
@@ -364,11 +416,13 @@ def run(request: dict) -> dict:
                 trace["next"] = None
                 trace["calls"].append(dict(step=step["index"], **call))
                 try:
+                    if trace["phase"] == "identity_pull":
+                        remove_identity_file(folder, trace)  # The pull finished. Clean even when the receipt is an error.
                     advance(folder, trace, payload(request["receipt"], call))
                 except (ValueError, RuntimeError, OSError, ET.ParseError) as exc:
                     result.update(status="pending", reason=str(exc), actual=None)
-                    if trace["phase"] in ("identity", "start"):
-                        trace.update(status="blocked", route="app-prepare")
+                    if trace["phase"] in ("identity", "identity_pull", "start"):
+                        trace.update(status="blocked", next=None, route="app-prepare")
                     else:
                         trace.update(status="pending", route="app-prepare" if result["action_state"] == "uncertain" else "observe")
             else:
