@@ -9,6 +9,32 @@ from tkinter import filedialog, ttk
 from . import finger
 from .computer import candidate_file
 from .public import invoke
+from .review_format import render_review
+
+
+def show_transcription(panel, result):
+    view = tk.Toplevel(panel)
+    view.title("手机手录 · 中文候选及来源")
+    target = view
+    candidates = result.get("candidates", [])
+    if any(candidate.get("functional_case") for candidate in candidates):
+        tabs = ttk.Notebook(view)
+        tabs.pack(fill="both", expand=True)
+        summary = tk.Text(tabs, width=95, height=32, wrap="word")
+        tabs.add(summary, text="功能用例及待澄清项")
+        for candidate in candidates:
+            case = candidate.get("functional_case") or candidate["case"]
+            summary.insert("end", render_review(case, full=True) + "\n")
+            for question in candidate.get("functional_questions", candidate["questions"]):
+                summary.insert("end", f"待澄清：{question}\n")
+        summary.configure(state="disabled")
+        target = ttk.Frame(tabs)
+        tabs.add(target, text="原始触点步骤与完整记录")
+    text = tk.Text(target, width=95, height=32, wrap="word")
+    text.pack(fill="both", expand=True)
+    text.insert("1.0", json.dumps(result, ensure_ascii=False, indent=2))
+    text.configure(state="disabled")
+    return view
 
 
 def mount(parent, root):
@@ -154,12 +180,7 @@ def mount(parent, root):
                 status.set(response["reason"])
                 return
             result = response["result"]
-            view = tk.Toplevel(panel)
-            view.title("手机手录 · 中文候选及来源")
-            text = tk.Text(view, width=95, height=32, wrap="word")
-            text.pack(fill="both", expand=True)
-            text.insert("1.0", json.dumps(result, ensure_ascii=False, indent=2))
-            text.configure(state="disabled")
+            show_transcription(panel, result)
             status.set("已打开本次转写结果，可核对触点编号、视频时段及待澄清项。")
 
         Thread(target=transcribe, daemon=True).start()
