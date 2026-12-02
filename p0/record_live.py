@@ -281,26 +281,60 @@ class AndroidCapture:
         directory.mkdir()
         timeline = pair["video_parts"] = []
         playlist = []
+        sources, tracks = [], []
+        from .segmented_recording import track, seal
         for index, part in enumerate(self.parts):
             path = directory / f"{index:03}.mp4"
             adb("-s", self.serial, "pull", part["remote"], str(path), timeout=180)
-            info = video_info(path, self.request)
+            info = video_info(path, self.request, include_times=True)
+            stamps = track(path, self.request)
+            if stamps and (len(stamps) != len(info["times"]) or any(
+                    abs((t-stamps[0])/1000 - (pts-info["first_pts_ms"])) > 2
+                    for t,pts in zip(stamps,info["times"]))):
+                raise ValueError("原片帧时钟与呈现时间不符")
+            sources.append(path)
+            tracks.append(stamps)
             origin = part["origin"]
             timeline.append(dict(file="parts/" + path.name, origin_device_ms=origin,
                                  ready_device_ms=part.get("ready_device_ms", origin if index == 0 else None),
                                  last_device_ms=origin + info["last_pts_ms"] - info["first_pts_ms"]))
+        if any(tracks) and not all(tracks):
+            raise ValueError("部分原片缺少设备帧时钟，不能封装同次完整时钟")
+        for index, path in enumerate(sources):
             playlist.append(f"file '{path.name}'")
-            if index + 1 < len(self.parts):
-                interval = self.parts[index + 1]["origin"] - origin
-                if interval <= 0 or timeline[-1]["last_device_ms"] >= origin + interval:
-                    raise ValueError("原片时间区间重叠，无法合成时间线")
-                playlist.append(f"duration {interval / 1000:.3f}")
+            if index + 1 < len(sources):
+                if all(tracks):
+                    if tracks[index+1][0] <= tracks[index][-1]:
+                        raise ValueError("分段设备帧时钟重叠")
+                    interval = (tracks[index+1][0] - tracks[index][0])/1000000
+                else:
+                    interval = (self.parts[index+1]["origin"]-self.parts[index]["origin"])/1000
+                    if self.parts[index+1]["origin"] <= timeline[index]["last_device_ms"]:
+                        raise ValueError("原片时间区间重叠，无法合成时间线")
+                playlist.append(f"duration {interval:.6f}")
         manifest = directory / "timeline.ffconcat"
         manifest.write_text("\n".join(playlist) + "\n", encoding="ascii")
         subprocess.run([decoder(self.request), "-nostdin", "-v", "error", "-f", "concat", "-safe", "1",
                         "-i", manifest.name, "-map", "0:v:0", "-c", "copy", str(self.video.resolve())],
                        cwd=directory, check=True, timeout=300,
                        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+        if all(tracks):
+            times = seal(self.video, sources, tracks, timeline, self.request)
+            if pair.get("clock_bridge") and pair.get("valid_device_ms"):
+                from .frame_clock import frame_clock
+                from math import ceil, floor
+                try:
+                    clock = frame_clock(self.video,pair,times,[],[],self.request)
+                except ValueError as exc:
+                    pair["segmented_clock_detail"] = str(exc)
+                else:
+                    for part in timeline:
+                        first = part["first_frame"]
+                        last = first+part["frame_count"]-1
+                        first_covered = ceil(clock.origin+times[first]-clock.offset+clock.uncertainty)
+                        if part["ready_device_ms"] is not None:
+                            part["ready_device_ms"] = max(part["ready_device_ms"],first_covered)
+                        part["last_device_ms"] = floor(clock.origin+times[last]-clock.offset-clock.uncertainty)
         # Check whole contact lifetimes, including a finger held across a capture gap.
         down = {}
         slot = 0

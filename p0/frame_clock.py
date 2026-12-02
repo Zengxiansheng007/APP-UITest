@@ -91,6 +91,8 @@ def track_clock(data, times, pair):
 
 
 def frame_clock(video, pair, times, contacts, anchors, request):
+    if anchors and pair.get("video_parts"):
+        raise ValueError("分段视频须按各段设备帧时钟校验，不支持跨段首尾拟合")
     if anchors:
         if (len(anchors) != 2 or [a["event_id"] for a in anchors] != [contacts[0]["event_id"],contacts[-1]["event_id"]]
                 or contacts[-1]["start_ms"] <= contacts[0]["start_ms"]):
@@ -111,4 +113,22 @@ def frame_clock(video, pair, times, contacts, anchors, request):
                            "-map", "0:d:0", "-c", "copy", "-f", "data", "-"], capture_output=True, timeout=180)
     if proc.returncode:
         raise ValueError("视频缺少支持的设备帧时钟轨道，可使用无业务副作用的首尾手点校准")
-    return track_clock(proc.stdout, times, pair)
+    clock = track_clock(proc.stdout, times, pair)
+    parts = pair.get("video_parts")
+    if parts:
+        cursor, spans = 0, []
+        for part in parts:
+            count = part.get("frame_count")
+            if type(count) != int or count < 1 or part.get("first_frame") != cursor or cursor+count > len(times):
+                raise ValueError("分段帧范围缺失或不连续")
+            end = cursor+count-1
+            if any(struct.unpack_from("<Q",proc.stdout,20+8*i)[0] != part.get(key)
+                   for i,key in ((cursor,"first_elapsed_us"),(end,"last_elapsed_us"))):
+                raise ValueError("分段时钟边界与成品数据轨不符")
+            spans.append((clock.origin + times[cursor]-clock.offset+clock.uncertainty,
+                          clock.origin + times[end]-clock.offset-clock.uncertainty))
+            cursor += count
+        if cursor != len(times) or any(not any(start <= c["start_ms"] <= c["end_ms"] <= end for start,end in spans)
+                                       for c in contacts):
+            raise ValueError("触点落入换段空档或超出可核验的分段时钟")
+    return clock
