@@ -1,0 +1,4 @@
+interface:
+  display_name: "准备 Android 试点"
+  short_description: "绑定 APK 和设备，核对起点、角色、数据及恢复条件"
+  default_prompt: "使用 $app-prepare 处理当前 Android 试点请求。"

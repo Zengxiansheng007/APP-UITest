@@ -1,0 +1,144 @@
+
+
+
+def positive_reference(root, digest, plans):
+    """Find a completed positive replay with the same pilot, case, plans and evidence."""
+    reports = []
+    for path in (root / "replays").glob("*/report.json"):
+        try:
+            run = json.loads(path.read_text(encoding="utf-8"))
+            if (run["status"] != "passed" or run["override"] is not None
+                    or run["model_enabled"] is not False or run["script_sha256"] != digest
+                    or run["pilot"] != PILOT or run["review_id"] != REVIEW["id"]
+                    or run["version"] != REVIEW["version"] or run["case"] != REVIEW["case"]
+                    or run["exploration"] != EXPLORATION or check_start(PILOT, run["start"])
+                    or len(run["steps"]) != len(plans)):
+                continue
+            image = (path.parent / "start.png").resolve(strict=True)
+            if (run["start"].get("screenshot") != "start.png" or image.parent != path.parent
+                    or run["start"]["screenshot_sha256"] != apk_digest(image)
+                    or not image.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")):
+                continue
+            used = set()
+            for index, (step, plan) in enumerate(zip(run["steps"], plans), 1):
+                result = step["result"]
+                evidence = (path.parent / result["evidence"]).resolve(strict=True)
+                before = (path.parent / result["before"]).resolve(strict=True)
+                if (before == evidence or before.parent != path.parent or before.suffix != ".xml"
+                        or before in used or evidence in used
+                        or before.name.partition("-")[0] != evidence.name.partition("-")[0]
+                        or result["action_state"] != ("observed" if plan["action"] == "observe" else "sent")
+                        or result["artifact_sha256"].get("before") != apk_digest(before)
+                        or result["artifact_sha256"].get("evidence") != apk_digest(evidence)
+                        or step["reviewed"] != REVIEW["case"]["steps"][index - 1]
+                        or step["index"] != index or step["plan"] != plan
+                        or evidence.parent != path.parent or evidence.suffix != ".xml"
+                        or result["status"] != "passed" or result["expected"] != plan["expected"]
+                        or result["actual"] != plan["expected"]
+                        or locate(before.read_bytes(), plan["target"], PILOT["package"]) != result["object"]
+                        or locate(evidence.read_bytes(), plan["read"], PILOT["package"]) != result["read_object"]
+                        or result["read_object"].get("password") == "true"
+                        or result["read_object"].get(plan["attribute"]) != result["actual"]):
+                    break
+                used.update((before, evidence))
+            else:
+                reports.append((run["finished"], path))
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, ET.ParseError):
+            continue
+    if not reports:
+        raise ValueError("请先完成同一用例版本、试点及固定脚本的正向回放并保留现场")
+    return max(reports)[1].relative_to(root).as_posix()
+
+
+def execute(confirmed=False, override=None):
+    """Run the fixed path from a separately confirmed live starting point."""
+    if confirmed is not True:
+        raise ValueError("请恢复约定起点并核对账号、角色和数据")
+    script = Path(__file__).resolve()
+    root = Path(ROOT)
+    manifest = json.loads(script.with_name("manifest.json").read_text(encoding="utf-8"))
+    digest = apk_digest(script)
+    if digest != manifest["script_sha256"]:
+        raise ValueError("固定脚本已变化")
+    for relative, expected_digest in BINDINGS.items():
+        if apk_digest(root / relative) != expected_digest:
+            raise ValueError(f"绑定材料已变化：{relative}")
+    plans = list(fixed_steps())
+    positive_report = None
+    if override is not None:
+        if not isinstance(override, (tuple, list)) or len(override) != 2:
+            raise ValueError("仅可覆盖副本的一个步骤预期")
+        number, expected = override
+        if (type(number) is not int or not 1 <= number <= len(plans) or not isinstance(expected, str)
+                or expected == plans[number - 1]["expected"]):
+            raise ValueError("请选择一个有效步骤并指定不同的字符串预期")
+        positive_report = positive_reference(root, digest, plans)
+        original_expected = plans[number - 1]["expected"]
+        plans[number - 1] = dict(plans[number - 1], expected=expected)
+    output = root / "replays" / uuid4().hex
+    output.mkdir(parents=True)
+    path = output / "report.json"
+    report = dict(status="pending", script_sha256=digest, exploration=EXPLORATION,
+                  pilot=PILOT, start=None, review_id=REVIEW["id"], version=REVIEW["version"],
+                  case=REVIEW["case"], steps=[], override=override, model_enabled=False,
+                  reason="", failed_step=None, started=datetime.now(timezone.utc).isoformat())
+    if positive_report:
+        report.update(positive_report=positive_report, control_outcome="inconclusive",
+                      original_expected=original_expected)
+
+    def save():
+        tmp = output / "report.tmp"
+        tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+
+    save()
+    try:
+        if apk_digest(PILOT["apk"]) != PILOT["apk_sha256"]:
+            raise ValueError("本地 APK 与试点绑定不符")
+        transport = SimulatedAdb() if PILOT["evidence_kind"] == "simulated" else adb
+        start = observe(PILOT, transport=transport)
+        image = start.pop("screenshot")
+        (output / "start.png").write_bytes(image)
+        report["start"] = dict(start, screenshot="start.png", screenshot_sha256=apk_digest(output / "start.png"))
+        differences = check_start(PILOT, start)
+        if differences:
+            raise ValueError("；".join(differences))
+        device = AndroidDevice(PILOT, transport=transport)
+        for index, plan in enumerate(plans, 1):
+            reviewed = REVIEW["case"]["steps"][index - 1]
+            result = run_step(device, plan, output)
+            result["artifact_sha256"] = {key: apk_digest(output / result[key]) for key in ("before", "evidence")
+                                         if result.get(key)}
+            if (positive_report and index == number and result.get("read_object")
+                    and result["actual"] == original_expected):
+                result.update(observation_status=result["status"], status="failed",
+                              reason="独立读值与原预期一致，与本次对照的错误预期不符")
+                report["control_outcome"] = "detected"
+            report["steps"].append(dict(index=index, reviewed=reviewed, plan=plan, result=result))
+            if result["status"] != "passed":
+                report.update(status=result["status"], failed_step=index, reason=result["reason"])
+                break
+            save()
+        else:
+            report["status"] = "passed"
+    except (ValueError, OSError, RuntimeError, ET.ParseError) as exc:
+        report.update(status="pending", reason=str(exc))
+    if positive_report:
+        if report["status"] == "passed":
+            report["control_outcome"] = "unexpected-pass"
+        elif report["status"] == "failed" and report["control_outcome"] != "detected":
+            report["control_outcome"] = "different-failure"
+    report["finished"] = datetime.now(timezone.utc).isoformat()
+    save()
+    return path
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="从约定起点运行已固化的 P0")
+    parser.add_argument("--confirm-start", action="store_true")
+    parser.add_argument("--override", nargs=2, metavar=("STEP", "EXPECTED"))
+    args = parser.parse_args()
+    override = (int(args.override[0]), args.override[1]) if args.override else None
+    path = execute(args.confirm_start, override)
+    print(path)
+    raise SystemExit(0 if json.loads(path.read_text(encoding="utf-8"))["status"] == "passed" else 1)

@@ -1,0 +1,4 @@
+interface:
+  display_name: "项目用例编写"
+  short_description: "将手写与录制候选交给规则及全文评审并重开版本"
+  default_prompt: "使用 $test-case-authoring 接收本次 P0 材料，填写中文用例并进入规则评审。"

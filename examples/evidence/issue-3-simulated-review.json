@@ -1,0 +1,182 @@
+{
+  "evidence_kind": "simulated",
+  "operations": [
+    {
+      "action": "create",
+      "result": {
+        "id": "d45483410fc84ed6819f70cfe8b2aee2",
+        "version": 1,
+        "state": "draft",
+        "case": {
+          "title": "千问公开编号草稿核对",
+          "role": "千问 Android 用户",
+          "preconditions": "已登录并打开空白新对话，键盘收起。",
+          "data": {
+            "公开编号": "QW2026"
+          },
+          "source": "模拟手写材料，业务依据 examples/qwen-p0.md",
+          "steps": [
+            {
+              "action": "点击消息输入区",
+              "expected": "显示可编辑输入框，键盘弹出",
+              "source": "模拟手写材料第 1 步",
+              "data_refs": []
+            },
+            {
+              "action": "在输入区键入公开编号并保留草稿",
+              "expected": "输入框文字精确等于公开编号",
+              "source": "模拟手写材料第 2 步",
+              "data_refs": [
+                "公开编号"
+              ]
+            }
+          ]
+        },
+        "questions": [],
+        "confirmations": [],
+        "review_text": "千问公开编号草稿核对\n\n步骤 1　点击消息输入区\n成功条件　显示可编辑输入框，键盘弹出\n\n步骤 2　在输入区键入公开编号并保留草稿\n成功条件　输入框文字精确等于公开编号\n引用数据　公开编号 = QW2026"
+      }
+    },
+    {
+      "action": "confirm_rules",
+      "result": {
+        "id": "d45483410fc84ed6819f70cfe8b2aee2",
+        "version": 1,
+        "state": "rules_confirmed",
+        "case": {
+          "title": "千问公开编号草稿核对",
+          "role": "千问 Android 用户",
+          "preconditions": "已登录并打开空白新对话，键盘收起。",
+          "data": {
+            "公开编号": "QW2026"
+          },
+          "source": "模拟手写材料，业务依据 examples/qwen-p0.md",
+          "steps": [
+            {
+              "action": "点击消息输入区",
+              "expected": "显示可编辑输入框，键盘弹出",
+              "source": "模拟手写材料第 1 步",
+              "data_refs": []
+            },
+            {
+              "action": "在输入区键入公开编号并保留草稿",
+              "expected": "输入框文字精确等于公开编号",
+              "source": "模拟手写材料第 2 步",
+              "data_refs": [
+                "公开编号"
+              ]
+            }
+          ]
+        },
+        "questions": [],
+        "confirmations": [
+          {
+            "stage": "rules",
+            "reviewer": "simulated-issue-3",
+            "evidence_kind": "simulated",
+            "confirmed_at": "2026-12-01T17:32:22.580821+00:00"
+          }
+        ],
+        "review_text": "千问公开编号草稿核对\n角色　千问 Android 用户\n前置条件　已登录并打开空白新对话，键盘收起。\n材料来源　模拟手写材料，业务依据 examples/qwen-p0.md\n测试数据\n  公开编号 = QW2026\n\n步骤 1　点击消息输入区\n成功条件　显示可编辑输入框，键盘弹出\n步骤来源　模拟手写材料第 1 步\n\n步骤 2　在输入区键入公开编号并保留草稿\n成功条件　输入框文字精确等于公开编号\n引用数据　公开编号 = QW2026\n步骤来源　模拟手写材料第 2 步"
+      }
+    },
+    {
+      "action": "confirm_full",
+      "result": {
+        "id": "d45483410fc84ed6819f70cfe8b2aee2",
+        "version": 1,
+        "state": "final",
+        "case": {
+          "title": "千问公开编号草稿核对",
+          "role": "千问 Android 用户",
+          "preconditions": "已登录并打开空白新对话，键盘收起。",
+          "data": {
+            "公开编号": "QW2026"
+          },
+          "source": "模拟手写材料，业务依据 examples/qwen-p0.md",
+          "steps": [
+            {
+              "action": "点击消息输入区",
+              "expected": "显示可编辑输入框，键盘弹出",
+              "source": "模拟手写材料第 1 步",
+              "data_refs": []
+            },
+            {
+              "action": "在输入区键入公开编号并保留草稿",
+              "expected": "输入框文字精确等于公开编号",
+              "source": "模拟手写材料第 2 步",
+              "data_refs": [
+                "公开编号"
+              ]
+            }
+          ]
+        },
+        "questions": [],
+        "confirmations": [
+          {
+            "stage": "rules",
+            "reviewer": "simulated-issue-3",
+            "evidence_kind": "simulated",
+            "confirmed_at": "2026-12-01T17:32:22.580821+00:00"
+          },
+          {
+            "stage": "full",
+            "reviewer": "simulated-issue-3",
+            "evidence_kind": "simulated",
+            "confirmed_at": "2026-12-01T17:32:23.627121+00:00"
+          }
+        ],
+        "review_text": "千问公开编号草稿核对\n角色　千问 Android 用户\n前置条件　已登录并打开空白新对话，键盘收起。\n材料来源　模拟手写材料，业务依据 examples/qwen-p0.md\n测试数据\n  公开编号 = QW2026\n\n步骤 1　点击消息输入区\n成功条件　显示可编辑输入框，键盘弹出\n步骤来源　模拟手写材料第 1 步\n\n步骤 2　在输入区键入公开编号并保留草稿\n成功条件　输入框文字精确等于公开编号\n引用数据　公开编号 = QW2026\n步骤来源　模拟手写材料第 2 步"
+      }
+    },
+    {
+      "action": "open",
+      "result": {
+        "id": "d45483410fc84ed6819f70cfe8b2aee2",
+        "version": 1,
+        "state": "final",
+        "case": {
+          "title": "千问公开编号草稿核对",
+          "role": "千问 Android 用户",
+          "preconditions": "已登录并打开空白新对话，键盘收起。",
+          "data": {
+            "公开编号": "QW2026"
+          },
+          "source": "模拟手写材料，业务依据 examples/qwen-p0.md",
+          "steps": [
+            {
+              "action": "点击消息输入区",
+              "expected": "显示可编辑输入框，键盘弹出",
+              "source": "模拟手写材料第 1 步",
+              "data_refs": []
+            },
+            {
+              "action": "在输入区键入公开编号并保留草稿",
+              "expected": "输入框文字精确等于公开编号",
+              "source": "模拟手写材料第 2 步",
+              "data_refs": [
+                "公开编号"
+              ]
+            }
+          ]
+        },
+        "questions": [],
+        "confirmations": [
+          {
+            "stage": "rules",
+            "reviewer": "simulated-issue-3",
+            "evidence_kind": "simulated",
+            "confirmed_at": "2026-12-01T17:32:22.580821+00:00"
+          },
+          {
+            "stage": "full",
+            "reviewer": "simulated-issue-3",
+            "evidence_kind": "simulated",
+            "confirmed_at": "2026-12-01T17:32:23.627121+00:00"
+          }
+        ],
+        "review_text": "千问公开编号草稿核对\n角色　千问 Android 用户\n前置条件　已登录并打开空白新对话，键盘收起。\n材料来源　模拟手写材料，业务依据 examples/qwen-p0.md\n测试数据\n  公开编号 = QW2026\n\n步骤 1　点击消息输入区\n成功条件　显示可编辑输入框，键盘弹出\n步骤来源　模拟手写材料第 1 步\n\n步骤 2　在输入区键入公开编号并保留草稿\n成功条件　输入框文字精确等于公开编号\n引用数据　公开编号 = QW2026\n步骤来源　模拟手写材料第 2 步"
+      }
+    }
+  ]
+}
