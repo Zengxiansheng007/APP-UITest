@@ -116,6 +116,21 @@ class PublicHandoff(unittest.TestCase):
         reply = self.call("app-handoff", action="compare", **self.files)
         self.assertIn("原始触点", reply["reason"])
 
+    def test_candidate_frame_must_match_decoded_presentation_time(self):
+        key, version = self.begin()
+        self.review(key, version)
+        path = Path(self.files["finger_candidate"])
+        item = json.loads(path.read_text("utf-8"))
+        for invalid_frame in (99999, 1):
+            item["alignment"]["checks"][0]["frame"] = invalid_frame
+            path.write_text(json.dumps(item), encoding="utf-8")
+            for request in (dict(action="compare", **self.files),
+                            dict(action="begin_review", selected="finger", decisions={"1":"业务裁决"}, **self.files),
+                            dict(action="publish", id=key, version=version, **self.options)):
+                result = self.call("app-handoff", **request)
+                self.assertEqual("invalid", result["status"])
+                self.assertIn("原视频帧", result["reason"])
+
     def test_absent_independent_contact_check_blocks_release(self):
         key, version = self.begin()
         self.review(key, version)

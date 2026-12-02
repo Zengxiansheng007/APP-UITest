@@ -134,9 +134,9 @@ def confirmed_controls(rgb):
     return controls
 
 
-def observations(video, pair, request):
+def observations(video, pair, request, *, decode_markers=True):
     simulated = pair["evidence_kind"] == "simulated"
-    marker_mode = (simulated and pair["video"]["size"] == [160, 240] and
+    marker_mode = (decode_markers and simulated and pair["video"]["size"] == [160, 240] and
                    not request.get("observations", pair.get("observations")))
     command = [decoder(request), "-nostdin", "-xerror", "-copyts", "-i", str(video),
                "-map", "0:v:0", "-vf", "showinfo", "-an", "-vsync", "0"]
@@ -223,8 +223,6 @@ def align(request, *, inspect_unmapped=False):
     manual = request.get("observations", pair.get("observations", []))
     if len({o["event_id"] for o in manual}) != len(manual):
         raise ValueError("同一触点编号重复抽查")
-    if pair["evidence_kind"] == "live" and any(o["event_id"] in (contacts[0]["event_id"], contacts[-1]["event_id"]) for o in manual):
-        raise ValueError("独立抽查须选用中段触点")
     if any(o["event_id"] not in index for o in manual):
         raise ValueError("独立观察引用未知触点")
     if any(o["frame"] in {a["frame"] for a in anchors} or o["event_id"] in calibration for o in manual):
@@ -289,10 +287,12 @@ def align(request, *, inspect_unmapped=False):
             if not isinstance(description, str) or not description.strip():
                 raise ValueError("请填写该帧可见的页面反应")
             checks[-1]["reaction"] = dict(frame=at, video_ms=times[at], text=description.strip())
+    endpoints = {contacts[0]["event_id"], contacts[-1]["event_id"]}
+    independent = any(c["event_id"] not in endpoints for c in checks)
     return dict(**({"frame_times_ms": times} if request.get("include_frame_times") else {}),
                 recording_id=recording, evidence_kind=pair["evidence_kind"], contacts=contacts,
                 calibration_ids=sorted(calibration), checks=checks,
                 video_size=pair["video"]["size"], clock_method=clock.method, clock_uncertainty_ms=clock.uncertainty,
-                verified=bool(checks) and all(c["passed"] for c in checks),
+                verified=independent and all(c["passed"] for c in checks),
                 observation_method="decoded-simulated-markers" if auto else "video-frame-annotations",
                 label_source="simulated-layout" if auto else "video-frame-annotations")

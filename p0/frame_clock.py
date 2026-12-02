@@ -5,7 +5,7 @@ import re
 import struct
 import subprocess
 
-from .record_entry import decoder
+from .record_entry import FFMPEG_PROCESS_GROUP, decoder
 
 
 BRIDGE_COMMAND = "cat /proc/uptime; dumpsys power | grep 'mLastWakeTime=' | sed -n '1p'; cat /proc/uptime"
@@ -110,7 +110,8 @@ def frame_clock(video, pair, times, contacts, anchors, request):
     if not pair.get("clock_bridge"):
         raise ValueError("缺少同段设备时钟桥，可使用无业务副作用的首尾手点校准")
     proc = subprocess.run([decoder(request), "-nostdin", "-v", "error", "-i", str(video),
-                           "-map", "0:d:0", "-c", "copy", "-f", "data", "-"], capture_output=True, timeout=180)
+                           "-map", "0:d:0", "-c", "copy", "-f", "data", "-"], capture_output=True, timeout=180,
+                          creationflags=FFMPEG_PROCESS_GROUP)
     if proc.returncode:
         raise ValueError("视频缺少支持的设备帧时钟轨道，可使用无业务副作用的首尾手点校准")
     clock = track_clock(proc.stdout, times, pair)

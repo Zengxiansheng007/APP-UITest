@@ -97,13 +97,37 @@ class AlignmentTest(unittest.TestCase):
             observation = dict(event_id="T0002", frame=14, observed_xy=[55,38],
                                bounds=[4,20,156,56], control="search")
             req = dict(self.request, touch=str(touch), video=str(video), observations=[observation])
-            response = invoke("app-record", req)
+            import subprocess
+            from unittest.mock import patch
+            with patch("subprocess.run", wraps=subprocess.run) as launched:
+                response = invoke("app-record", req)
+            extraction, = [call for call in launched.call_args_list if "0:d:0" in call.args[0]]
+            self.assertEqual(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+                             extraction.kwargs.get("creationflags", 0))
             self.assertEqual("returned", response["status"], response)
             result = response["result"]
             self.assertEqual("winscope-elapsed-uptime", result["clock_method"])
             check = result["checks"][0]
             self.assertTrue(check["passed"], check)
             self.assertEqual((555, 560, 12), (check["mapped_ms"],check["observed_ms"],check["worst_error_ms"]))
+            ends = [dict(event_id=event, frame=frame, observed_xy=[80,8], bounds=[0,0,160,16],
+                         control="业务控件") for event, frame in (("T0001",5), ("T0012",109))]
+            def annotated(items):
+                return invoke("app-record", dict(req, action="gestures", observations=items))
+            annotated_pair = annotated([*ends, observation])
+            self.assertEqual("returned", annotated_pair["status"], annotated_pair)
+            self.assertTrue(annotated_pair["result"]["verified"])
+            self.assertEqual({"T0001","T0002","T0012"}, {c["event_id"] for c in annotated_pair["result"]["checks"]})
+            self.assertEqual([], annotated_pair["result"]["calibration_ids"])
+            business = annotated_pair["result"]["gestures"]
+            for action, event in ((business[0], "T0001"), (business[-1], "T0012")):
+                self.assertEqual(([event], "业务控件", "identified"),
+                                 (action["event_ids"], action["target"], action["status"]))
+            self.assertFalse(annotated(ends)["result"]["verified"])
+            self.assertFalse(annotated([dict(ends[0], frame=40), observation])["result"]["verified"])
+            anchored = dict(req, observations=ends, anchors=[dict(event_id=o["event_id"], frame=o["frame"],
+                            observation="首尾按下无页面变化", no_business_effect=True) for o in ends])
+            self.assertEqual("invalid", invoke("app-record", anchored)["status"])
             pair["clock_bridge"]["after"] = "35.00 0.00\nmLastWakeTime=15000 (now)\n35.12 0.00"
             touch.write_text(json.dumps(pair))
             check = invoke("app-record", req)["result"]["checks"][0]
