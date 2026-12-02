@@ -39,6 +39,8 @@ def payload(receipt, call):
             if not match:
                 raise ObservationGap("独立属性回执与当前元素或属性不符")
             return match[1]
+        if call["tool"] == PREFIX + "appium_get_element_attribute":
+            return value  # A UI string can itself contain valid JSON.
         if value.lstrip().startswith(("{", "[")):
             try:
                 value = json.loads(value)
@@ -195,7 +197,7 @@ def advance(folder, trace, value):
         identity = value if isinstance(value, dict) else {}
         identifiers = [identity[key] for key in ("udid", "serial", "serialNumber", "realDeviceSerial")
                        if isinstance(identity.get(key), str) and identity[key]]
-        if trace.get("dashboard_serial") and identity.get("androidId"):
+        if trace.get("dashboard_serial") and (identifiers or identity.get("androidId")):
             identifiers.append(trace["dashboard_serial"])
         trace["identity_check"] = dict(sessionId=trace["session"], expected_serial=trace["pilot"]["serial"],
                                        observed_serials=identifiers)
