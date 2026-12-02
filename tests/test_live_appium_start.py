@@ -14,6 +14,8 @@ class LiveAppiumStartTests(unittest.TestCase):
         from p0.explore_entry import PREFIX, payload
         from p0.explore import ObservationGap
         call = dict(tool=PREFIX + 'appium_get_element_attribute', arguments=dict(elementUUID='a1', attribute='text'))
+        for literal in ('{"value":"different"}', '["literal"]'):
+            self.assertEqual(payload(dict(content=[dict(type='text', text=literal)]), call), literal)
         for element, attribute in [('a1', 'text'), ('a2', 'text'), ('a1', 'hint')]:
             text = f"""elementId '{element}'\nAttribute "{attribute}" of element {element}: 原文 """
             receipt = dict(content=[dict(type='text', text=text)])
@@ -33,13 +35,13 @@ class LiveAppiumStartTests(unittest.TestCase):
                 texts = device.visible_texts(page_source, pilot['package'])
                 return dict(req['observation'], texts=texts)
 
-            for fault in ('wrong-session', 'wrong-serial', 'hidden', 'wrong-start', 'ready'):
+            for fault in ('wrong-session', 'wrong-serial', 'conflicting-serial', 'hidden', 'wrong-start', 'ready'):
                 with self.subTest(fault=fault), patch('p0.device.load_pilot', return_value=pilot), patch(
                         'p0.device.observe', side_effect=observation) as observe:
                     uri = 'ui://appium-mcp/session-dashboard/' + ('other' if fault == 'wrong-session' else session)
                     dashboard = dict(uri=uri, mimeType='text/html', text='<label>UDID</label>\n'
                                      '<value><code style="font-size: 12px;"><span>' +
-                                     ('other' if fault == 'wrong-serial' else serial) + '</span></code></value>')
+                                     ('other' if fault in ('wrong-serial', 'conflicting-serial') else serial) + '</span></code></value>')
                     receipt = dict(content=[dict(type='text', text='ANDROID session created successfully with ID: ' +
                                                  session + '\nPlatform: Android'), dict(type='resource', resource=dashboard)])
                     common = dict(req, evidence_kind='live', session_receipt=receipt)
@@ -49,8 +51,9 @@ class LiveAppiumStartTests(unittest.TestCase):
                         call = state['next']
                         return invoke('app-explore', dict(common, action='reply', attempt=state['attempt'],
                                       tool=call['tool'], token=call['token'], receipt={'content':[dict(type='text', text=text)]}))['result']
-                    state = reply(state, json.dumps({'androidId':'0123456789abcdef'}))
-                    if fault in ('wrong-session', 'wrong-serial'):
+                    info = {'serial': serial} if fault == 'conflicting-serial' else {'androidId':'0123456789abcdef'}
+                    state = reply(state, json.dumps(info))
+                    if fault in ('wrong-session', 'wrong-serial', 'conflicting-serial'):
                         self.assertEqual((state['status'], state['next']), ('blocked', None))
                         continue
                     self.assertEqual(state['next']['tool'].split('__')[-1], 'appium_get_page_source')
