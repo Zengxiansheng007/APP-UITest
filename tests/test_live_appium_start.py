@@ -1,3 +1,4 @@
+import base64
 import json
 import tempfile
 import unittest
@@ -35,9 +36,22 @@ class LiveAppiumStartTests(unittest.TestCase):
                 texts = device.visible_texts(page_source, pilot['package'])
                 return dict(req['observation'], texts=texts)
 
-            for fault in ('wrong-session', 'wrong-serial', 'conflicting-serial', 'hidden', 'wrong-start', 'ready'):
+            for fault in ('wrong-session', 'wrong-serial', 'conflicting-serial', 'wrong-device', 'wrong-path',
+                          'old-token', 'cleanup-error', 'hidden', 'wrong-start', 'ready'):
+                stored = {}
+                def adb(*args):
+                    self.assertEqual(args[:2], ('-s', serial))
+                    if args[2] == 'push':
+                        stored[args[4]] = Path(args[3]).read_bytes()
+                    elif args[2:5] == ('shell', 'rm', '-f'):
+                        if fault == 'cleanup-error':
+                            raise RuntimeError('cleanup interrupted')
+                        stored.pop(args[5], None)
+                    else:
+                        self.fail(args)
+                    return b''
                 with self.subTest(fault=fault), patch('p0.device.load_pilot', return_value=pilot), patch(
-                        'p0.device.observe', side_effect=observation) as observe:
+                        'p0.device.observe', side_effect=observation) as observe, patch('p0.device.adb', adb):
                     uri = 'ui://appium-mcp/session-dashboard/' + ('other' if fault == 'wrong-session' else session)
                     dashboard = dict(uri=uri, mimeType='text/html', text='<label>UDID</label>\n'
                                      '<value><code style="font-size: 12px;"><span>' +
@@ -56,6 +70,27 @@ class LiveAppiumStartTests(unittest.TestCase):
                     if fault in ('wrong-session', 'wrong-serial', 'conflicting-serial'):
                         self.assertEqual((state['status'], state['next']), ('blocked', None))
                         continue
+                    call = state['next']
+                    self.assertTrue(call['tool'].endswith('__appium_mobile_file'))
+                    path = call['arguments']['remotePath']
+                    self.assertEqual(call['arguments'], dict(action='pull', sessionId=session, remotePath=path))
+                    if fault == 'old-token':
+                        stale = invoke('app-explore', dict(common, action='reply', attempt=state['attempt'],
+                                       token='old', tool=call['tool'], receipt={}))
+                        self.assertEqual(stale['status'], 'invalid')
+                        self.assertIn(path, stored)
+                        cancelled = invoke('app-explore', dict(common, action='cancel_identity', attempt=state['attempt']))
+                        self.assertEqual(cancelled['result']['status'], 'blocked')
+                        self.assertFalse(stored)
+                        continue
+                    data = b'other' if fault == 'wrong-device' else stored[path]
+                    state = reply(state, json.dumps(dict(remotePath='other' if fault == 'wrong-path' else path,
+                                          contentBase64=base64.b64encode(data).decode())))
+                    if fault in ('wrong-device', 'wrong-path', 'cleanup-error'):
+                        self.assertEqual((state['status'], state['next']), ('blocked', None))
+                        self.assertEqual(bool(stored), fault == 'cleanup-error')
+                        continue
+                    self.assertFalse(stored)
                     self.assertEqual(state['next']['tool'].split('__')[-1], 'appium_get_page_source')
                     raw = xml(ROW, 'other' if fault == 'wrong-start' else pilot['start_text'])
                     if fault == 'hidden':
