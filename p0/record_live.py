@@ -6,7 +6,6 @@ import re
 import signal
 import subprocess
 import sys
-import threading
 import time
 
 from .device import adb as device_adb
@@ -19,7 +18,7 @@ adb = partial(device_adb, isolate_console=True)  # The recorder, not a transient
 
 
 class AndroidCapture:
-    def __init__(self, request, video, serial):
+    def __init__(self, request, video, serial, stop_requested=lambda: False):
         self.serial = serial
         self.node = request["device_path"]
         self.video = video
@@ -28,9 +27,8 @@ class AndroidCapture:
         self.limit = request.get("time_limit_s", SESSION_LIMIT)
         self.parts = []
         self.processes = {}
-        self.stop = threading.Event()
+        self.stop_requested = stop_requested
         self.streams = []
-        self.previous = None
         self.allow_touch_change = request.get("allow_temporary_show_touches") is True
         self.settings_user = None
         self.restore_touch_args = None
@@ -159,13 +157,12 @@ class AndroidCapture:
             axes.append(list(map(int, match.groups())))
         pair.update(device_path=self.node, orientation=orientation, display_size=size, active_rect=[0, 0, *size],
                     x_range=axes[0], y_range=axes[1])
-        self.previous = signal.signal(signal.SIGINT, lambda *_: self.stop.set())
         self.prepare_visible_touches(pair)
         self.spawn("getevent", "getevent -lt " + self.node, self.video.parent / "getevent.raw")
         pair["video_origin_device_ms"] = self.clock()  # Earliest possible first frame, conservative for end coverage.
         self.start_part(pair["video_origin_device_ms"])
         deadline = time.monotonic() + 12
-        while time.monotonic() < deadline and not self.stop.is_set():
+        while time.monotonic() < deadline and not self.stop_requested():
             if any(p.poll() is not None for p in self.processes.values()):
                 raise ValueError("录屏或目标触屏进程提前退出，请核对权限和设备连接")
             reader = self.command_pid("getevent")
@@ -178,19 +175,21 @@ class AndroidCapture:
                         raise ValueError("触屏未能启用设备单调时钟")
                     if self.shell("test -s " + self.remote + ".mp4 && echo ready || echo pending") == "ready":
                         start = self.clock()
-                        if self.stop.is_set():
+                        if self.stop_requested():
                             break
                         if all(p.poll() is None for p in self.processes.values()):
                             return start
             time.sleep(.2)
-        if self.stop.is_set():
+        if self.stop_requested():
             raise ValueError("两路就绪前已收到停止请求")
         raise ValueError("未能核实录屏写入与目标触屏打开状态")
 
     def monitor(self, pair, announce):
         warned = False
         while True:
-            interrupted = self.stop.wait(.35)
+            if not self.stop_requested():
+                time.sleep(.35)
+            interrupted = self.stop_requested()
             current = self.clock()
             elapsed = current - pair["video_origin_device_ms"]
             if self.geometry() != (pair["orientation"], pair["display_size"]):
@@ -207,7 +206,7 @@ class AndroidCapture:
                     and current - self.parts[-1]["origin"] >= NATIVE_LIMIT * 1000
                     and self.processes["getevent"].poll() is None):
                 self.start_part(self.clock())
-                if self.stop.is_set():
+                if self.stop_requested():
                     pair["valid_device_ms"][1] = current
                     return ""
                 continue
@@ -232,9 +231,6 @@ class AndroidCapture:
                 self.restore_visible_touches(pair)
             except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
                 failures.append(str(exc))
-            finally:
-                if self.previous is not None:
-                    signal.signal(signal.SIGINT, self.previous)
         if failures:
             raise RuntimeError("；".join(failures))
 
@@ -299,7 +295,8 @@ class AndroidCapture:
         manifest.write_text("\n".join(playlist) + "\n", encoding="ascii")
         subprocess.run([decoder(self.request), "-nostdin", "-v", "error", "-f", "concat", "-safe", "1",
                         "-i", manifest.name, "-map", "0:v:0", "-c", "copy", str(self.video.resolve())],
-                       cwd=directory, check=True, timeout=300)
+                       cwd=directory, check=True, timeout=300,
+                       creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
         # Check whole contact lifetimes, including a finger held across a capture gap.
         down = {}
         slot = 0
@@ -320,12 +317,27 @@ class AndroidCapture:
 
 def main():
     envelope = Path(sys.argv[1])
-    options = json.loads(envelope.read_text("utf-8"))
+    stopped = False
+
+    def request_stop(*_):
+        nonlocal stopped
+        stopped = True  # Signal handlers must never take a lock held by the interrupted main thread.
+
+    previous = signal.signal(signal.SIGINT, request_stop)
     try:
-        result = collect(options["request"], options["pilot"], envelope.parent, options["recording_id"])
-    except Exception as exc:
-        result = dict(recording_id=options["recording_id"], state="partial", reason=str(exc))
-    write_json(envelope.parent / "result.json", result)
+        try:
+            options = json.loads(envelope.read_text("utf-8"))
+            result = collect(options["request"], options["pilot"], envelope.parent, options["recording_id"],
+                             stop_requested=lambda: stopped)
+        except Exception as exc:
+            recording_id = envelope.parent.name
+            video = envelope.with_name(recording_id + ".mp4")
+            touch = envelope.with_name(recording_id + ".touch.json")
+            result = dict(recording_id=recording_id, state="partial", reason=f"{type(exc).__name__}: {exc}",
+                          video=str(video) if video.is_file() else None, touch=str(touch) if touch.is_file() else None)
+        write_json(envelope.parent / "result.json", result)
+    finally:
+        signal.signal(signal.SIGINT, previous)  # Ctrl+C can dismiss the console once the receipt is durable.
     print(json.dumps(result, ensure_ascii=False, indent=2), flush=True)
     # Keep locations readable before Windows disposes of the dedicated console.
     if sys.stdin.isatty():

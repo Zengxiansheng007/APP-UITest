@@ -37,11 +37,11 @@ class LongRecordingTest(unittest.TestCase):
             return False
 
         cap.spawn = start
-        cap.stop.wait = tick
         cap.start_part(0)
         pair = dict(orientation=0, display_size=[32, 64], video_origin_device_ms=0, valid_device_ms=[0, 0])
         notices = []
-        reason = cap.monitor(pair, lambda msg: notices.append(time_ms))
+        with patch("p0.record_live.time.sleep", side_effect=tick):
+            reason = cap.monitor(pair, lambda msg: notices.append(time_ms))
         self.assertIn("上限", reason)
         self.assertEqual(time_ms, 600000)
         self.assertEqual(notices, [590000])
