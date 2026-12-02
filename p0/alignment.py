@@ -6,6 +6,7 @@ import re
 import subprocess
 
 from .record_entry import decoder
+from .frame_clock import frame_clock
 
 
 def public_input_value(description):
@@ -188,7 +189,7 @@ def marker_onsets(contacts, markers):
     return {event: marker for (_, event, i), marker in zip(sorted(motions), visual) if i == 0}
 
 
-def align(request):
+def align(request, *, inspect_unmapped=False):
     video, touch = Path(request["video"]), Path(request["touch"])
     pair = json.loads(touch.read_text("utf-8"))
     recording = pair["recording_id"]
@@ -203,28 +204,27 @@ def align(request):
     times, markers, auto = observations(video, pair, request)
     index = {c["event_id"]: c for c in contacts}
     anchors = request.get("anchors", pair.get("anchors", []))
-    origin = pair["video_origin_device_ms"]
-    offset, scale = times[0], 1
-    calibration = set()
-    if anchors:
-        if len(anchors) != 2 or [a["event_id"] for a in anchors] != [contacts[0]["event_id"], contacts[-1]["event_id"]]:
-            raise ValueError("须用不同的首尾手点校准")
-        first, last = anchors
-        i, j = first["frame"], last["frame"]
-        if not (0 <= i < j < len(times)) or contacts[-1]["start_ms"] <= contacts[0]["start_ms"]:
-            raise ValueError("首尾校准时间无效")
-        origin, offset = contacts[0]["start_ms"], times[i]
-        scale = (times[j]-offset)/(contacts[-1]["start_ms"]-origin)
-        calibration.update([first["event_id"], last["event_id"]])
+    try:
+        clock = frame_clock(video, pair, times, contacts, anchors, request)
+    except ValueError as exc:
+        if not inspect_unmapped or anchors or request.get("observations") or pair.get("observations"):
+            raise
+        # The pair and frame order are verified. No contact can yet be assigned to a frame.
+        return dict(recording_id=recording, evidence_kind=pair["evidence_kind"], contacts=contacts,
+                    frame_times_ms=times, video_size=pair["video"]["size"], checks=[], verified=False,
+                    clock_method="unmapped", clock_reason=str(exc))
+    calibration = {a["event_id"] for a in anchors}
     for c in contacts:
-        c["video_interval_ms"] = [round(offset + (c[key] - origin)*scale) for key in ("start_ms", "end_ms")]
+        c["video_interval_ms"] = [clock.project(c[key]) for key in ("start_ms", "end_ms")]
         for p in c["points"]:
-            p["video_ms"] = round(offset + (p["device_ms"] - origin)*scale)
+            p["video_ms"] = clock.project(p["device_ms"])
     checks = []
     onsets = marker_onsets(contacts, markers) if auto else {}
     manual = request.get("observations", pair.get("observations", []))
     if len({o["event_id"] for o in manual}) != len(manual):
         raise ValueError("同一触点编号重复抽查")
+    if pair["evidence_kind"] == "live" and any(o["event_id"] in (contacts[0]["event_id"], contacts[-1]["event_id"]) for o in manual):
+        raise ValueError("独立抽查须选用中段触点")
     if any(o["event_id"] not in index for o in manual):
         raise ValueError("独立观察引用未知触点")
     if any(o["frame"] in {a["frame"] for a in anchors} or o["event_id"] in calibration for o in manual):
@@ -251,10 +251,11 @@ def align(request):
                 0 <= bounds[1] < bounds[3] <= vh and o["control"]):
             raise ValueError("观察帧号或控件边界无效")
         error = abs(mapped-times[frame])
+        upper = clock.error_bound(p["device_ms"], times[frame]) if clock.uncertainty else error
         checks.append(dict(event_id=event, xy=xy, mapped_ms=mapped, observed_ms=times[frame],
                            observed_xy=o["observed_xy"], frame=frame, control=o["control"], bounds=bounds,
                            label=o.get("label", o["control"]), error_ms=error,
-                           passed=error <= 100 and contains(bounds, xy) and contains(bounds, o["observed_xy"])))
+                           worst_error_ms=upper, passed=upper <= 100 and contains(bounds, xy) and contains(bounds, o["observed_xy"])))
         if "typed_input" in o:
             typed = o["typed_input"]
             if not isinstance(typed, dict):
@@ -291,7 +292,7 @@ def align(request):
     return dict(**({"frame_times_ms": times} if request.get("include_frame_times") else {}),
                 recording_id=recording, evidence_kind=pair["evidence_kind"], contacts=contacts,
                 calibration_ids=sorted(calibration), checks=checks,
-                video_size=pair["video"]["size"],
+                video_size=pair["video"]["size"], clock_method=clock.method, clock_uncertainty_ms=clock.uncertainty,
                 verified=bool(checks) and all(c["passed"] for c in checks),
                 observation_method="decoded-simulated-markers" if auto else "video-frame-annotations",
                 label_source="simulated-layout" if auto else "video-frame-annotations")

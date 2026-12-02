@@ -65,3 +65,57 @@ class AlignmentTest(unittest.TestCase):
             self.assertFalse(result["verified"])
             self.assertEqual([36,149], result["checks"][0]["xy"])
             self.assertEqual(10, result["checks"][0]["error_ms"])
+
+    def test_native_pair_requires_same_recording_clock_evidence(self):
+        path = Path(self.request["touch"])
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            modified = Path(temp) / path.name
+            pair = json.loads(path.read_text("utf-8"))
+            pair["evidence_kind"] = "live"
+            modified.write_text(json.dumps(pair))
+            observation = dict(event_id="T0002", frame=14, observed_xy=[55,38],
+                               bounds=[4,20,156,56], control="search")
+            response = invoke("app-record", dict(self.request, touch=str(modified), observations=[observation]))
+            self.assertEqual("invalid", response["status"])
+            self.assertIn("时钟", response["reason"])
+
+    def test_device_track_and_bracketing_clocks_bound_independent_middle_point(self):
+        import hashlib
+        from clock_media import metadata_video
+        source = Path(self.request["video"])
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            video = Path(temp) / source.name
+            touch = video.with_suffix(".touch.json")
+            pair = json.loads(Path(self.request["touch"]).read_text("utf-8"))
+            count = pair["video"]["frame_count"]
+            metadata_video(source, video, [30000000+i*40000 for i in range(count)])
+            pair["video"]["sha256"] = hashlib.sha256(video.read_bytes()).hexdigest()
+            pair.update(evidence_kind="live", video_origin_device_ms=9500, clock_bridge={
+                "before": "29.90 0.00\nmLastWakeTime=9900 (now)\n29.90 0.00",
+                "after": "35.00 0.00\nmLastWakeTime=15000 (now)\n35.00 0.00"})
+            touch.write_text(json.dumps(pair))
+            observation = dict(event_id="T0002", frame=14, observed_xy=[55,38],
+                               bounds=[4,20,156,56], control="search")
+            req = dict(self.request, touch=str(touch), video=str(video), observations=[observation])
+            response = invoke("app-record", req)
+            self.assertEqual("returned", response["status"], response)
+            result = response["result"]
+            self.assertEqual("winscope-elapsed-uptime", result["clock_method"])
+            check = result["checks"][0]
+            self.assertTrue(check["passed"], check)
+            self.assertEqual((555, 560, 12), (check["mapped_ms"],check["observed_ms"],check["worst_error_ms"]))
+            pair["clock_bridge"]["after"] = "35.00 0.00\nmLastWakeTime=15000 (now)\n35.12 0.00"
+            touch.write_text(json.dumps(pair))
+            check = invoke("app-record", req)["result"]["checks"][0]
+            self.assertLess(check["error_ms"], 100)
+            self.assertGreater(check["worst_error_ms"], 100)
+            self.assertFalse(check["passed"])
+            pair["clock_bridge"]["after"] = [
+                pair["clock_bridge"]["after"],
+                "35.00 0.00\nmLastWakeTime=15000 (now)\n35.00 0.00",
+                "35.00 0.00\nFailed to write while dumping service power: Broken pipe\n35.00 0.00",
+                "31.00 0.00\nmLastWakeTime=12000 (now)\n31.00 0.00"]  # During capture; cannot constrain its end.
+            touch.write_text(json.dumps(pair))
+            check = invoke("app-record", req)["result"]["checks"][0]
+            self.assertTrue(check["passed"])
+            self.assertEqual(12, check["worst_error_ms"])

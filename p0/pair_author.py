@@ -121,7 +121,14 @@ def inspect_frames(request, result, dest):
         if typed := check.get("typed_input"):
             for index in (typed["before_frame"], check["frame"], typed["after_frame"]):
                 selected.setdefault(index, set()).add(check["event_id"])
+    if result.get("clock_method") == "unmapped":
+        indices = request.get("inspection_indices", [i*(len(times)-1)//16 for i in range(17)])
+        if not isinstance(indices, list) or not indices or any(type(i) != int or not 0 <= i < len(times) for i in indices):
+            raise ValueError("查看原帧的 inspection_indices 需为有效帧号列表")
+        selected.update((i, set()) for i in indices)
     for contact in result["contacts"]:
+        if "video_interval_ms" not in contact:
+            continue
         start, end = contact["video_interval_ms"]
         for stamp in (start - 80, start, end, end + 120):
             idx = min(bisect_left(times, stamp), len(times)-1)
@@ -193,7 +200,7 @@ def transcribe(request):
     pair = json.loads(touch.read_text("utf-8"))
     if pair.get("state") != "complete":
         raise ValueError("本次录制未完整收尾，请保留原件并补录")
-    result = gestures(dict(request, include_frame_times=True))
+    result = gestures(dict(request, include_frame_times=True), inspect_unmapped=True)
     dest = (Path(request["root"]).resolve() / "recordings" / video.stem) if request.get("root") else touch.parent
     dest.mkdir(parents=True, exist_ok=True)
     actions = result["gestures"]
@@ -214,9 +221,11 @@ def transcribe(request):
     if not actions:
         return dict(candidates=[], candidate_paths=[], inspection_frames=inspect_frames(request, result, dest),
                     review_task=dict(source="同次原生视频", video_size=result["video_size"],
+                                     clock_method=result["clock_method"], verified=False,
+                                     clock_reason=result.get("clock_reason"), frame_count=len(result["frame_times_ms"]),
                                      anchor_events=[result["contacts"][n]["event_id"] for n in (0, -1)]
                                      if len(result["contacts"]) >= 2 else [],
-                                     instruction="请在本次编写流程中查看原帧，定位首尾校准和中段控件。"
+                                     instruction="可用 inspection_indices 指定原帧号查看。请确认首尾手点无业务副作用并记录前后画面，独立定位中段控件。"
                                                  "可见键入须核对输入框前后值、键名和绑定的公开数据，"
                                                  "将 anchors 和 observations 附回同一入口。"),
                     questions=["中段手点与控件尚未核实，请先检查原帧，关键动作缺证时补录"])

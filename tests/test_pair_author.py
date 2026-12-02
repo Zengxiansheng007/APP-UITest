@@ -66,13 +66,16 @@ class PairAuthorTests(unittest.TestCase):
         touch = Path(request["touch"])
         original = json.loads(touch.read_text("utf-8"))
         original["evidence_kind"] = "unclassified-fixture"
+        request["inspection_indices"] = [5,68,109]
         touch.write_text(json.dumps(original), encoding="utf-8")
         result = self.transcribe(request)
         self.assertEqual([], result["candidate_paths"])
         self.assertIn("补录", str(result["questions"]))
         frames = result["inspection_frames"]
-        self.assertTrue(any("T0002" in f["event_ids"] and abs(f["video_ms"]-2700) < 50
-                            and Path(f["file"]).read_bytes().startswith(b"\x89PNG") for f in frames))
+        self.assertEqual("unmapped", result["review_task"]["clock_method"])
+        self.assertFalse(result["review_task"]["verified"])
+        self.assertEqual([5,68,109], [f["frame"] for f in frames])
+        self.assertTrue(all(not f["event_ids"] and Path(f["file"]).read_bytes().startswith(b"\x89PNG") for f in frames))
         request.update(anchors=[dict(event_id="T0001", frame=5), dict(event_id="T0003", frame=109)],
                        observations=[dict(event_id="T0002", frame=68, bounds=[4,104,156,164],
                                           observed_xy=[80,133], control="订单行", label="SIM-A001",

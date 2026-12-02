@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 
 from p0 import record_entry, record_live
 from p0.public import invoke
+from p0.frame_clock import BRIDGE_COMMAND
 
 
 class TerminalTransport:
@@ -92,11 +93,17 @@ class TerminalTransport:
             else:
                 raise AssertionError(cmd)
             return b""
+        if cmd == (BRIDGE_COMMAND,):
+            if self.clock_reads:
+                return b"31.50 0.00\nmLastWakeTime=11500 (now)\n31.50 0.00"
+            return b"29.90 0.00\nmLastWakeTime=9900 (now)\n29.90 0.00"
         if cmd == ("dumpsys", "power"):
             self.clock_reads += 1
             if self.clock_reads >= 3 and self.fault == "exited":
                 self.processes["getevent"].poll.return_value = 1
             age = [0, 100, 400, 500][min(self.clock_reads - 1, 3)]
+            if self.fault == "delayed-first-frame" and self.clock_reads >= 3:
+                age = 1300
             if self.fault == "limit" and self.clock_reads == 3:
                 age = 10001
             return f" mLastWakeTime=10000 ({age} ms ago)".encode()
@@ -155,10 +162,10 @@ def run_windows_console_fixture():
         else:
             real_sleep(seconds)
 
-    def decode(path, request):
+    def decode(path, request, **options):
         if request.get("repeat_stop"):
             ctrl_c("sealing")
-        return decoder_probe(path, request)
+        return decoder_probe(path, request, **options)
 
     with (patch.object(record_live, "subprocess", SimpleNamespace(
               Popen=transport.spawn, CREATE_NEW_PROCESS_GROUP=subprocess.CREATE_NEW_PROCESS_GROUP,
@@ -229,10 +236,10 @@ class TerminalCaptureTest(unittest.TestCase):
 
     def test_public_console_with_fake_serial_owned_processes(self):
         real_video_info = record_entry.video_info
-        def verify_after_stop(path, request):
+        def verify_after_stop(path, request, **options):
             if fault == "repeat-stop":
                 signal.getsignal(signal.SIGINT)(signal.SIGINT, None)  # Ctrl+C during post-stop validation.
-            return real_video_info(path, request)
+            return real_video_info(path, request, **options)
 
         ffmpeg = record_entry.decoder({})
         with TemporaryDirectory() as root:
@@ -241,10 +248,15 @@ class TerminalCaptureTest(unittest.TestCase):
             subprocess.run([ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i",
                             "color=size=32x64:duration=1:rate=25", str(source)], check=True)
             (root / "pilot.json").write_text(json.dumps(dict(serial=TerminalTransport.serial, evidence_kind="live")))
-            for fault in (None, "repeat-stop", "permission", "wrong-fd", "empty-video", "early-stop", "rotation", "limit",
+            from clock_media import metadata_video
+            delayed = root / "delayed.mp4"
+            metadata_video(source, delayed, [30800000+i*40000 for i in range(25)])
+            for fault in (None, "repeat-stop", "delayed-first-frame", "permission", "wrong-fd", "empty-video", "early-stop", "rotation", "limit",
                           "exited", "foreign-owner", "no-consent", "read-denied", "write-denied", "restore-disconnected"):
                 with self.subTest(fault=fault):
-                    transport = TerminalTransport(source, fault)
+                    transport = TerminalTransport(delayed if fault == "delayed-first-frame" else source, fault)
+                    if fault == "delayed-first-frame":
+                        transport.raw = transport.raw.replace(b"10.200", b"11.100").replace(b"10.300", b"11.200")
                     old = {None: "0", "early-stop": "null", "no-consent": "0", "write-denied": "null",
                            "restore-disconnected": "0"}.get(fault, "1")
                     transport.touch_setting = old
@@ -280,7 +292,7 @@ class TerminalCaptureTest(unittest.TestCase):
                     ready = not before_spawn and fault not in ("wrong-fd", "empty-video", "early-stop")
                     self.assertEqual(ready, result["ready"])
                     self.assertEqual(ready, "可以开始" in output.getvalue())
-                    self.assertEqual("complete" if fault in (None, "repeat-stop") else "partial", result["state"], result)
+                    self.assertEqual("complete" if fault in (None, "repeat-stop", "delayed-first-frame") else "partial", result["state"], result)
                     self.assertIs(old_handler, signal.getsignal(signal.SIGINT))
                     if fault == "restore-disconnected":
                         self.assertIn("重连原设备后执行", result["reason"])
@@ -318,6 +330,11 @@ class TerminalCaptureTest(unittest.TestCase):
                     if fault in (None, "repeat-stop"):
                         self.assertEqual([10100, 10400], pair["valid_device_ms"])
                         self.assertEqual(10300, pair["last_touch_device_ms"])
+                    elif fault == "delayed-first-frame":
+                        self.assertEqual([len(pair["clock_bridge"][phase]) for phase in ("before","after")], [5,5])
+                        self.assertEqual(pair["video_coverage_method"], "winscope-elapsed-uptime")
+                        self.assertEqual(pair["last_touch_device_ms"], 11200)
+                        self.assertEqual(pair["valid_device_ms"], [10802,11300])
                     elif ready:
                         message = {"rotation": "方向", "limit": "上限", "exited": "中断", "foreign-owner": "归属",
                                    "restore-disconnected": "恢复"}
