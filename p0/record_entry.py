@@ -36,7 +36,7 @@ def video_info(video, request):
     # Decode all frames. Container duration alone can outlive the last decodable frame.
     proc = subprocess.run([decoder(request), "-nostdin", "-xerror", "-i", str(video), "-map",
                            "0:v:0", "-vf", "showinfo", "-an", "-f", "null", "-"],
-                          capture_output=True, timeout=180)
+                          capture_output=True, timeout=180, creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     output = proc.stderr.decode("utf-8", "replace")
     frames = re.findall(r"\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:([-\d.e+]+).*?\bs:(\d+)x(\d+)", output)
     if proc.returncode or not frames:
@@ -114,7 +114,7 @@ class Simulation:
             pair["raw_getevent"] = Path(self.options["getevent"]).read_text("utf-8")
 
 
-def collect(request, pilot, directory, recording_id):
+def collect(request, pilot, directory, recording_id, *, stop_requested=lambda: False):
     video = directory / (recording_id + ".mp4")
     touch = directory / (recording_id + ".touch.json")
     pilot_file = Path(request["root"]).resolve() / "pilot.json"
@@ -151,9 +151,11 @@ def collect(request, pilot, directory, recording_id):
         backend = Simulation(request, video)
     else:
         from .record_live import AndroidCapture
-        backend = AndroidCapture(request, video, pilot["serial"])
+        backend = AndroidCapture(request, video, pilot["serial"], stop_requested)
     reason = ""
     try:
+        if stop_requested():
+            raise ValueError("两路就绪前已收到停止请求")
         start = backend.start(pair)
         pair.update(ready=True, valid_device_ms=[start, start])
         if previous_end is not None and start >= previous_end:
