@@ -7,6 +7,7 @@ from bisect import bisect_left
 from tempfile import TemporaryDirectory
 
 from .gestures import gestures
+from .alignment import public_input_value
 from .computer import save_candidate
 from .publication import publication_lock
 from .record_entry import decoder
@@ -15,6 +16,59 @@ from .review import questions
 
 VERBS = {"tap": "点按", "long_press": "长按", "swipe": "滑动", "multi_touch": "多指操作待核"}
 DIRECTIONS = {"up": "向上", "down": "向下", "left": "向左", "right": "向右", "return": "往返"}
+
+
+def functional_view(item):
+    """Project complete same-field key sequences while retaining the raw candidate."""
+    raw, case = item["steps"], item["case"]
+    entries = case["steps"]
+    checks = {c["event_id"]: c for c in item["alignment"]["checks"] if c["passed"]}
+    data = dict(case["data"])
+    public_value = public_input_value(data.get("试点数据", ""))
+    steps, business = [], []
+    i = 0
+    while i < len(raw):
+        end, value, field = i, "", None
+        evidence = []
+        for n in range(i, len(raw)):
+            step = raw[n]
+            if step["gap"] or len(step["event_ids"]) != 1:
+                break
+            check = checks.get(step["event_ids"][0], {})
+            typed = check.get("typed_input")
+            if typed:
+                if (typed["before_text"] != value or (field is not None and typed["field"] != field)
+                        or typed["before_text"] + step["input"] != typed["after_text"]):
+                    break
+                field, value = typed["field"], typed["after_text"]
+                evidence.extend(step["input_evidence"])
+                if value == public_value:
+                    end = n
+                    break
+            elif (check.get("control") not in {"shift", "numeric-layout", "keyboard-layout"}
+                    or not step["action"].startswith("点按 ")):
+                break
+            if step["expected"] or step["expected_sources"]:
+                break  # A separate reviewed business rule must remain visible.
+        if end == i:
+            steps.append(dict(raw[i]))
+            business.append(dict(entries[i]))
+        else:
+            span = raw[i:end+1]
+            ids = [s["event_ids"][0] for s in span]
+            source = "；".join(s["source"] for s in span)
+            action = f"在{field}输入框输入 {value}"
+            name = "试点数据" if value == data["试点数据"] else f"步骤{i+1}完整输入"
+            data[name] = value
+            details = dict(raw[end], action=action, input=value, event_ids=ids, input_evidence=evidence,
+                           source=source, video_interval_ms=[raw[i]["video_interval_ms"][0], raw[end]["video_interval_ms"][1]])
+            if any("traces" in s for s in span):
+                details["traces"] = list(dict.fromkeys(trace for s in span for trace in s["traces"]))
+            steps.append(details)
+            business.append(dict(entries[end], action=action, source=source, data_refs=[name]))
+        i = end + 1
+    refs = {"试点数据"} | {ref for entry in business for ref in entry["data_refs"]}
+    return dict(case, steps=business, data={k:v for k,v in data.items() if k in refs}), steps
 
 
 def candidate(pair, video, touch, actions, goal, rule_ref, checks, frames):
@@ -159,6 +213,12 @@ def transcribe(request):
                                          text=f"手点落在 {check['label']} 控件内", phase="contact")
     if not actions:
         return dict(candidates=[], candidate_paths=[], inspection_frames=inspect_frames(request, result, dest),
+                    review_task=dict(source="同次原生视频", video_size=result["video_size"],
+                                     anchor_events=[result["contacts"][n]["event_id"] for n in (0, -1)]
+                                     if len(result["contacts"]) >= 2 else [],
+                                     instruction="请在本次编写流程中查看原帧，定位首尾校准和中段控件。"
+                                                 "可见键入须核对输入框前后值、键名和绑定的公开数据，"
+                                                 "将 anchors 和 observations 附回同一入口。"),
                     questions=["中段手点与控件尚未核实，请先检查原帧，关键动作缺证时补录"])
     groups = split_goals(pair["pilot"], actions, request.get("segments"))
     items, paths = [], []
@@ -175,6 +235,11 @@ def transcribe(request):
             item["case"]["preconditions"] = f"{start}；使用 {Path(paths[-1]).name}#output 的{goal['previous_output']}"
         if goal.get("output"):
             item["output"] = goal["output"]
+        if any(step["input"] for step in item["steps"]):
+            item["functional_case"], _ = functional_view(item)
+            raw_questions = questions(item["case"])
+            item["functional_questions"] = ([q for q in item["questions"] if q not in raw_questions]
+                                            + questions(item["functional_case"]))
         with publication_lock(dest):
             target = save_candidate(target, item)
         items.append(item)
