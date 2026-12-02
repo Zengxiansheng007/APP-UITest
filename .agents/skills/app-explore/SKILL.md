@@ -5,6 +5,8 @@ description: Use when Codex must explore a released Android P0 case through Appi
 
 # Android 逐步探索
 
+真机已有 UiAutomator2 会话时，将创建会话的原始 MCP 回执作为 `session_receipt` 随 `begin` 提交，`sessionId` 使用同一创建结果。按 `next` 取得设备身份和起点页面树。若驱动仅返回 Android ID，入口会通过绑定的 ADB 设备写入 32 字节的一次性随机文件。按返回的指令，从当前 Appium 会话调用 `appium_mobile_file` 读取该文件，原样提交回执。入口核对内容并删除该文件后才允许继续。中途结束时可用 `action=cancel_identity`、本次 attempt 及相同的版本身份字段清理。进入起点后，从会话页面树核对起点文字，并独立读取 APK、前台和截图。若起点有差异，按回执恢复。独立的 `app-prepare` 可在创建会话前使用。
+
 从工作台「项目 Skill」或 `python -m p0 invoke app-explore --request request.json` 进入。只读取当前发布的版本、步骤、测试数据和准备结果。真机探索需已获该设备、APK 和数据范围的执行授权。
 
 1. 真机使用指定的 `mcp__appium_mcp__select_device` 选择已绑定设备，再用 `appium_session_management` 的 create 和选定设备的 capabilitiesHint 建立 Android 会话。核对 serial，将 sessionId 传给入口。模拟使用镜像工具回执，无需设备。在空目录复现样本用 `python -m examples.explore_simulation 空目录`。
