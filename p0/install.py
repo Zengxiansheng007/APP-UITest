@@ -46,7 +46,7 @@ def install(dest, upstream):
         shutil.copy2(SOURCE / "LICENSE", stage)
         release_file = stage / "p0/release.json"
         release = read(release_file)
-        platform = ["app-uitest", *(k for k in release["entries"] if k.startswith("app-"))]
+        platform = [release["root_skill"], *(k for k in release["entries"] if k.startswith("app-"))]
         for name in [*platform, "android-p0-workbench"]:
             rel = Path(".agents/skills") / name
             shutil.copytree(SOURCE / rel, stage / rel, ignore=IGNORE)
@@ -113,10 +113,10 @@ def diagnose(base):
     release = read(base / "p0/release.json")
     lock = read(base / release["installation_lock"])
     entries = {}
-    for name in ["app-uitest", *release["entries"]]:
+    for name in [release.get("root_skill", release["owner"]), *release["entries"]]:
         try:
             deps = resolve_entry(base, name, release)
-            path = release["entries"].get(name, {}).get("skill", ".agents/skills/app-uitest/SKILL.md")
+            path = release["entries"].get(name, {}).get("skill", f".agents/skills/{name}/SKILL.md")
             entries[name] = dict(path=str(base / path), version=release["entries"].get(name, release)["version"],
                                  dependencies=deps)
         except (OSError, KeyError, ValueError) as exc:

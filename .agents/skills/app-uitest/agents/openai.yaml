@@ -1,4 +1,0 @@
-interface:
-  display_name: "Android P0 工作台"
-  short_description: "按任务调用已发布的设备、用例、执行及离线复核入口"
-  default_prompt: "使用 $app-uitest 处理当前 Android 试点请求。"
