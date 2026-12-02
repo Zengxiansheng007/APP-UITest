@@ -10,7 +10,8 @@ MAGIC = b"#VV1NSC0PET1ME!#"
 
 def track(video, request):
     proc = subprocess.run([decoder(request), "-nostdin", "-v", "error", "-i", str(video),
-                           "-map", "0:d:0", "-c", "copy", "-f", "data", "-"], capture_output=True, timeout=180)
+                           "-map", "0:d:0", "-c", "copy", "-f", "data", "-"], capture_output=True, timeout=180,
+                          creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     if proc.returncode:
         return ()
     data = proc.stdout
@@ -27,7 +28,8 @@ def track(video, request):
 def pixels(video, request):
     proc = subprocess.run([decoder(request), "-nostdin", "-v", "error", "-xerror", "-i", str(video),
                            "-map", "0:v:0", "-vsync", "0", "-f", "framehash", "-hash", "sha256", "-"],
-                          capture_output=True, check=True, timeout=600)
+                          capture_output=True, check=True, timeout=600,
+                          creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
     return [line.rsplit(b",",1)[-1].strip() for line in proc.stdout.splitlines() if not line.startswith(b"#")]
 
 
