@@ -100,9 +100,10 @@ def validate_package(package):
         raise ValueError("应用包名格式无效")
 
 
-def adb(*args, timeout=30):
+def adb(*args, timeout=30, isolate_console=False):
     try:
-        result = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP if isolate_console and os.name == "nt" else 0
+        result = subprocess.run(["adb", *args], capture_output=True, timeout=timeout, creationflags=flags)
     except FileNotFoundError as exc:
         raise RuntimeError("请将 Android SDK platform-tools 中的 adb 加入 PATH") from exc
     except subprocess.TimeoutExpired as exc:

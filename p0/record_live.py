@@ -1,5 +1,6 @@
 """Windows visible-console worker for a passive Android capture."""
 import json
+from functools import partial
 from pathlib import Path
 import re
 import signal
@@ -8,8 +9,13 @@ import sys
 import threading
 import time
 
-from .device import adb
-from .record_entry import collect, write_json
+from .device import adb as device_adb
+from .record_entry import collect, decoder, video_info, write_json
+
+
+NATIVE_LIMIT = 180
+SESSION_LIMIT = 600
+adb = partial(device_adb, isolate_console=True)  # The recorder, not a transient ADB query, handles Ctrl+C.
 
 
 class AndroidCapture:
@@ -18,7 +24,9 @@ class AndroidCapture:
         self.node = request["device_path"]
         self.video = video
         self.remote = "/data/local/tmp/p0-" + video.stem
-        self.limit = request.get("time_limit_s", 180)
+        self.request = request
+        self.limit = request.get("time_limit_s", SESSION_LIMIT)
+        self.parts = []
         self.processes = {}
         self.stop = threading.Event()
         self.streams = []
@@ -120,7 +128,7 @@ class AndroidCapture:
         if not value.isdecimal():
             return None
         command = self.shell(f"cat /proc/{value}/cmdline 2>/dev/null || true").replace("\x00", " ")
-        signature = self.node if name == "getevent" else self.remote + ".mp4"
+        signature = self.node if name == "getevent" else self.parts[-1]["remote"]
         if not command.startswith(name + " ") or signature not in command.split():
             return None
         # A reused PID can belong to another recording of the same input device.
@@ -128,9 +136,17 @@ class AndroidCapture:
                            f"grep -Fx P0_CAPTURE_ID={self.video.stem} || true")
         return value if owner == "P0_CAPTURE_ID=" + self.video.stem else None
 
+    def start_part(self, origin):
+        index = len(self.parts)
+        suffix = f"-{index:03}" if index else ""
+        remote = self.remote + suffix + ".mp4"
+        self.parts.append(dict(remote=remote, origin=origin))
+        self.spawn("screenrecord", f"screenrecord --time-limit {min(self.limit, NATIVE_LIMIT)} {remote}",
+                   self.video.parent / f"screenrecord{suffix}.log")
+
     def start(self, pair):
-        if type(self.limit) is not int or not 10 <= self.limit <= 180:
-            raise ValueError("单段时限须为 10 到 180 秒")
+        if type(self.limit) is not int or not 10 <= self.limit <= SESSION_LIMIT:
+            raise ValueError(f"录制时限须为 10 到 {SESSION_LIMIT} 秒")
         orientation, size = self.geometry()
         caps = self.shell("getevent", "-lp", self.node)
         if "monotonic clock" in caps.lower():
@@ -147,8 +163,7 @@ class AndroidCapture:
         self.prepare_visible_touches(pair)
         self.spawn("getevent", "getevent -lt " + self.node, self.video.parent / "getevent.raw")
         pair["video_origin_device_ms"] = self.clock()  # Earliest possible first frame, conservative for end coverage.
-        self.spawn("screenrecord", f"screenrecord --time-limit {self.limit} {self.remote}.mp4",
-                   self.video.parent / "screenrecord.log")
+        self.start_part(pair["video_origin_device_ms"])
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline and not self.stop.is_set():
             if any(p.poll() is not None for p in self.processes.values()):
@@ -187,6 +202,19 @@ class AndroidCapture:
                 warned = True
             if elapsed >= self.limit*1000:
                 return "达到单段上限，请另开一段"
+            video_exit = self.processes["screenrecord"].poll()
+            if (self.limit > NATIVE_LIMIT and video_exit == 0 and not interrupted
+                    and current - self.parts[-1]["origin"] >= NATIVE_LIMIT * 1000
+                    and self.processes["getevent"].poll() is None):
+                self.start_part(self.clock())
+                if self.stop.is_set():
+                    pair["valid_device_ms"][1] = current
+                    return ""
+                continue
+            if len(self.parts) > 1 and "ready_device_ms" not in self.parts[-1]:
+                remote = self.parts[-1]["remote"]
+                if self.shell("test -s " + remote + " && echo ready || echo pending") == "ready":
+                    self.parts[-1]["ready_device_ms"] = self.clock()
             if any(p.poll() is not None for p in self.processes.values()):
                 return "录屏或触屏采集意外中断"
             pair["valid_device_ms"][1] = current
@@ -235,14 +263,59 @@ class AndroidCapture:
             pair["raw_getevent"] = raw.read_text("utf-8", errors="replace")
         if "screenrecord" in self.processes:
             try:
-                adb("-s", self.serial, "pull", self.remote + ".mp4", str(self.video))
+                self.collect_parts(pair)
                 # Only reclaim the files belonging to this randomly named, collected segment.
                 if not failures:
-                    self.shell("rm", "-f", *(self.remote + suffix for suffix in (".mp4",".getevent.pid",".screenrecord.pid")))
-            except (OSError, RuntimeError) as exc:
+                    self.shell("rm", "-f", *(part["remote"] for part in self.parts),
+                               self.remote + ".getevent.pid", self.remote + ".screenrecord.pid")
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                 failures.append("保留设备材料 " + self.remote + "：" + str(exc))
         if failures:
             raise RuntimeError("；".join(failures))
+
+    def collect_parts(self, pair):
+        if len(self.parts) == 1:
+            adb("-s", self.serial, "pull", self.parts[0]["remote"], str(self.video), timeout=180)
+            return
+        directory = self.video.parent / "parts"
+        directory.mkdir()
+        timeline = pair["video_parts"] = []
+        playlist = []
+        for index, part in enumerate(self.parts):
+            path = directory / f"{index:03}.mp4"
+            adb("-s", self.serial, "pull", part["remote"], str(path), timeout=180)
+            info = video_info(path, self.request)
+            origin = part["origin"]
+            timeline.append(dict(file="parts/" + path.name, origin_device_ms=origin,
+                                 ready_device_ms=part.get("ready_device_ms", origin if index == 0 else None),
+                                 last_device_ms=origin + info["last_pts_ms"] - info["first_pts_ms"]))
+            playlist.append(f"file '{path.name}'")
+            if index + 1 < len(self.parts):
+                interval = self.parts[index + 1]["origin"] - origin
+                if interval <= 0 or timeline[-1]["last_device_ms"] >= origin + interval:
+                    raise ValueError("原片时间区间重叠，无法合成时间线")
+                playlist.append(f"duration {interval / 1000:.3f}")
+        manifest = directory / "timeline.ffconcat"
+        manifest.write_text("\n".join(playlist) + "\n", encoding="ascii")
+        subprocess.run([decoder(self.request), "-nostdin", "-v", "error", "-f", "concat", "-safe", "1",
+                        "-i", manifest.name, "-map", "0:v:0", "-c", "copy", str(self.video.resolve())],
+                       cwd=directory, check=True, timeout=300)
+        # Check whole contact lifetimes, including a finger held across a capture gap.
+        down = {}
+        slot = 0
+        for stamp, code, value in re.findall(
+                r"\[\s*([\d.]+)\][^\n]*?\b(ABS_MT_SLOT|ABS_MT_TRACKING_ID)\s+(\w+)", pair["raw_getevent"]):
+            if code == "ABS_MT_SLOT":
+                slot = int(value, 16)
+            elif int(value, 16) != 0xffffffff:
+                down[slot] = round(float(stamp) * 1000)
+            else:
+                start = down.pop(slot, None)
+                end = round(float(stamp) * 1000)
+                if start is None or not any(p["ready_device_ms"] is not None
+                                            and p["ready_device_ms"] <= start <= end <= p["last_device_ms"]
+                                            for p in timeline):
+                    raise ValueError("触点跨越录屏换段空档，原片已保留")
 
 
 def main():
