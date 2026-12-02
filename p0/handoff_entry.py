@@ -4,7 +4,7 @@ from pathlib import Path, PureWindowsPath
 import re
 from tempfile import TemporaryDirectory
 
-from .alignment import align, contains, observations, read_contacts
+from .alignment import align, contains, observations, public_input_value, read_contacts
 from .case_projection import project
 from .computer import read, write
 from .handoff import FIELDS, MODES, _candidate
@@ -98,7 +98,7 @@ def phone_source(root, path, pilot, binding, request):
         if typed or step["input"] or step.get("input_evidence"):
             if (not typed or len(ids) != 1 or typed.get("public_test_data") is not True
                     or check.get("control") not in ("keyboard-key", "ime-commit")
-                    or typed.get("data_ref") != "试点数据" or not pilot["data"].startswith(typed["after_text"])
+                    or typed.get("data_ref") != "试点数据" or not public_input_value(pilot["data"]).startswith(typed["after_text"])
                     or entry["data_refs"] != ["试点数据" if step["input"] == pilot["data"] else f"步骤{index}输入"]
                     or case["data"].get(entry["data_refs"][0]) != step["input"] or check["label"] != step["input"]
                     or step.get("input_after", typed["after_text"]) != typed["after_text"]
@@ -179,6 +179,14 @@ def compare(root, request):
                     or (note.get("action", "").strip() and step["action"] != note["action"].strip())):
                 raise ValueError("电脑候选与原事件的业务注释不符")
     finger = phone_source(root, phone, pilot, binding, request)
+    if request.get("functional_view") is True and finger.get("functional_case"):
+        from .pair_author import functional_view
+        raw_questions = questions(finger["case"])
+        projected, steps = functional_view(finger)
+        if projected != finger["functional_case"]:
+            raise ValueError("功能用例与原始按键证据不符")
+        finger = dict(finger, case=projected, steps=steps,
+                      questions=[q for q in finger["questions"] if q not in raw_questions] + questions(projected))
     sources = dict(computer=computer, finger=finger)
     rules = request.get("step_rules", {})
     if not isinstance(rules, dict) or rules.keys() - sources.keys():
@@ -199,7 +207,8 @@ def compare(root, request):
         if a and b and a.get("signal") != b.get("signal"):
             differences.append("signal")
         rows.append(dict(step=i, computer=a, finger=b, differences=differences))
-    return dict(sources=sources, rows=rows, pilot_sha256=binding, **({"step_rules":rules} if rules else {}))
+    return dict(sources=sources, rows=rows, pilot_sha256=binding, **({"step_rules":rules} if rules else {}),
+                **({"functional_view": True} if request.get("functional_view") is True else {}))
 
 
 def resolve_comparison(root, request):
@@ -341,6 +350,7 @@ def publish(root, request):
         candidates = {m + "_candidate": proof["sources"][m]["path"] for m in MODES}
         checked = resolve_comparison(root, dict(**candidates, selected=proof["selected"], decisions=proof["decisions"],
                                                 step_rules=proof.get("step_rules", {}),
+                                                functional_view=proof.get("functional_view", False),
                                                 verify_existing="rechecked_alignment" in proof["sources"]["finger"],
                                                 ffmpeg=request.get("ffmpeg")))
         if "revision_reason" in proof:

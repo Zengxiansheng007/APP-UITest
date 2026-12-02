@@ -8,6 +8,17 @@ import subprocess
 from .record_entry import decoder
 
 
+def public_input_value(description):
+    """Resolve a literal or an explicitly labelled public value from the bound pilot."""
+    marked = re.fullmatch(r"公开(?:编号|标识|测试数据|数据)(?:\s*[:：]\s*|\s+)(\S+)", description)
+    if marked:
+        return marked.group(1)
+    # Never reinterpret an ambiguous declaration by searching for a matching substring.
+    if re.match(r"公开(?:编号|标识|测试数据|数据)(?:\s|[:：]|$)", description):
+        return ""
+    return description  # Historical plain literals, including spaces, retain their exact value.
+
+
 def coordinates(pair, raw_x, raw_y):
     axes = []
     for value, (lower, upper) in zip((raw_x, raw_y), (pair["x_range"], pair["y_range"])):
@@ -258,7 +269,7 @@ def align(request):
                     or not isinstance(typed.get("field"), str) or not typed["field"].strip()
                     or not isinstance(typed.get("before_text"), str) or not o.get("label")
                     or typed["before_text"] + o["label"] != typed.get("after_text")
-                    or not pair["pilot"]["data"].startswith(typed["after_text"])
+                    or not public_input_value(pair["pilot"]["data"]).startswith(typed["after_text"])
                     or type(before) != int or type(after) != int or not 0 <= before < frame < after < len(times)
                     or not previous_end <= times[before] < times[after] < next_start):
                 raise ValueError("键入需由同次输入框前后原帧、可见按键及专用公开数据共同支持")
