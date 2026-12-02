@@ -166,8 +166,16 @@ def dashboard_serial(receipt, session):
                  and item["resource"].get("mimeType") == "text/html"]
     if len(resources) != 1:
         return None
-    identifiers = re.findall(r"<label>UDID</label>\s*<value><code>([^<>]+)</code></value>", resources[0].get("text", ""))
-    return identifiers[0] if len(identifiers) == 1 else None
+    fields = re.findall(r"<label>UDID</label>\s*(<value>.*?</value>)", resources[0].get("text", ""), re.S)
+    if len(fields) != 1:
+        return None
+    try:
+        field = ET.fromstring(fields[0])
+    except ET.ParseError:
+        return None
+    if len(field) != 1 or field[0].tag != "code":
+        return None
+    return "".join(field[0].itertext()).strip() or None
 
 
 def persist(folder, trace):
