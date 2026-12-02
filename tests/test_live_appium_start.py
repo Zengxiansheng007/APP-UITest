@@ -117,4 +117,3 @@ class LiveAppiumStartTests(unittest.TestCase):
                         for action in ('recheck', 'refine'):
                             bypass = invoke('app-explore', dict(common, attempt=state['attempt'], action=action))
                             self.assertEqual(bypass['status'], 'invalid')
-

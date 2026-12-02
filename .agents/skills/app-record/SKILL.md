@@ -31,6 +31,8 @@ description: 使用 APP 工作台记录绑定 Android 设备上的电脑操控�
 
 核对落点时，以同一公开入口提交 `{"action":"align","video":"同编号.mp4","touch":"同编号.touch.json"}`。读取 `checks` 中每个事件的 `frame`（从 0 起）、`mapped_ms`、`observed_ms`、`error_ms`、`control` 和 `bounds`（右、下边界不含）。仅在 `verified` 为真时采用本次抽查结果，业务步骤排除 `calibration_ids`。模拟样本自动解码逐帧红点，控件名称来自经画面边框核对的模拟布局。
 
+若单指接触的原始坐标只有一轴，先查看 `contacts[].partial_points` 的设备时刻和原始轴值，缺轴保留为 `null`。该手势的 `kind=unknown`、`status=needs_review`，交接时保留事件编号和视频时段，落点与操作类型留待核实。不要借用其他触点或稍后出现的完整坐标推断起点。若将该事件列入独立抽查，读取它的失败原因并保留整次 `verified=false`；其他有完整坐标和独立画面观察的测点仍可逐点核验。
+
 一般视频先从同次 MP4 逐帧观察触点，记录独立观察 `observations`。每项给出 `event_id`、实际看见触点的 `frame`、画面像素 `observed_xy`、控件名称 `control` 和该帧的控件矩形 `bounds`。从触点映射时刻推算的帧不作独立观察。设备时钟需要校准时另填首尾两项 `anchors`，每项给出无副作用的手点编号和独立观察到的帧号。失败或画面无法辨认时，保留原件和缺项。
 
 查看手势时，把同一请求的 `action` 改成 `gestures`。按返回顺序核对 `gestures` 中的触点编号、`video_interval_ms`、控件与轨迹。单指离起点超过有效视频短边的 3%（至少 2 像素）记为滑动；其余按设备时钟区分点击与持续至少 500 毫秒的长按。多指重叠整段保留各指轨迹，标为待核。若从原片看见页面反应，可在对应独立观察内填入 `reaction` 对象的 `frame` 与 `text`。核对帧须处于该动作可观察的时段，未观察的反应留空。
