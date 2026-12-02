@@ -118,7 +118,7 @@ class Simulation:
             pair["raw_getevent"] = Path(self.options["getevent"]).read_text("utf-8")
 
 
-def collect(request, pilot, directory, recording_id, *, stop_requested=lambda: False):
+def collect(request, pilot, directory, recording_id, *, stop_requested=lambda: False, report_stage=lambda name: None):
     video = directory / (recording_id + ".mp4")
     touch = directory / (recording_id + ".touch.json")
     pilot_file = Path(request["root"]).resolve() / "pilot.json"
@@ -166,16 +166,19 @@ def collect(request, pilot, directory, recording_id, *, stop_requested=lambda: F
         if previous_end is not None and start >= previous_end:
             pair["previous_segment"]["gap_ms"] = start - previous_end
         write_json(touch, pair)
+        report_stage("recording")
         announce("视频和目标触屏均已就绪，可以开始。结束后在本终端按 Ctrl+C。")
         reason = backend.monitor(pair, announce)
     except (KeyboardInterrupt, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         reason = str(exc) or "采集意外中断"
     finally:
         try:
+            report_stage("stopping")
             backend.finish(pair)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             reason = (reason + " " + str(exc)).strip()
     try:
+        report_stage("validating")
         if video.is_file():
             with video.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -250,5 +253,6 @@ def run(request):
         subprocess.Popen([sys.executable, "-m", "p0.record_live", str(envelope)],
                          cwd=Path(__file__).resolve().parent.parent, creationflags=subprocess.CREATE_NEW_CONSOLE)
         return dict(state="starting", recording_id=recording_id, result=str(directory / "result.json"),
+                    terminal_log=str(directory / "terminal-events.jsonl"),
                     touch=str(directory / (recording_id + ".touch.json")))
     return collect(request, pilot, directory, recording_id)

@@ -138,7 +138,7 @@ def mount(parent, root):
         if result.get("state") != "starting":
             raise ValueError(str(result.get("reason", result)))
         current_result = Path(result["result"])
-        status.set(f"录制 {result['recording_id']} 已启动，请查看录制终端。收尾结果将保存于 {current_result}")
+        status.set(f"请查看「Android P0 手录 {result['recording_id'][:8]}」终端。收尾结果将保存于 {current_result}")
 
     def show_receipt():
         if current_result is None or not current_result.is_file():

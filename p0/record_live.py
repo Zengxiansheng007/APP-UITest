@@ -1,6 +1,10 @@
 """Windows visible-console worker for a passive Android capture."""
 import json
+from datetime import datetime, timezone
 from functools import partial
+from queue import SimpleQueue
+from threading import Thread
+import os
 from pathlib import Path
 import re
 import signal
@@ -353,29 +357,66 @@ class AndroidCapture:
                     raise ValueError("触点跨越录屏换段空档，原片已保留")
 
 
+def set_terminal_title(title):
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.kernel32.SetConsoleTitleW(title)  # The launcher created a console for this recording.
+
+
+def log_terminal_events(events, path):
+    while (entry := events.get()) is not None:
+        try:
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(entry) + "\n")
+        except OSError as exc:
+            print(f"无法保存录制终端日志：{exc}", file=sys.stderr, flush=True)
+        if entry["event"] == "sigint":
+            print("已收到 Ctrl+C，正在收尾。请等待本窗口显示收件结果。", file=sys.stderr, flush=True)
+
+
 def main():
     envelope = Path(sys.argv[1])
+    recording_id = envelope.parent.name
+    stage = "starting"
     stopped = False
+    events = SimpleQueue()  # CPython supports reentrant put() from a Python signal handler.
+    writer = Thread(target=log_terminal_events, args=(events, envelope.with_name("terminal-events.jsonl")), daemon=True)
+
+    def emit(event):
+        events.put(dict(recording_id=recording_id, utc=datetime.now(timezone.utc).isoformat(), event=event, stage=stage))
+
+    def report_stage(name):
+        nonlocal stage
+        stage = name
+        emit("stage")
+
 
     def request_stop(*_):
         nonlocal stopped
-        stopped = True  # Signal handlers must never take a lock held by the interrupted main thread.
+        stopped = True
+        emit("sigint")  # Printing and filesystem I/O run outside the signal handler.
 
+    writer.start()
     previous = signal.signal(signal.SIGINT, request_stop)
     try:
+        report_stage("starting")
+        set_terminal_title(f"Android P0 手录 {recording_id[:8]} · Ctrl+C 收件")
         try:
             options = json.loads(envelope.read_text("utf-8"))
             result = collect(options["request"], options["pilot"], envelope.parent, options["recording_id"],
-                             stop_requested=lambda: stopped)
+                             stop_requested=lambda: stopped, report_stage=report_stage)
         except Exception as exc:
-            recording_id = envelope.parent.name
             video = envelope.with_name(recording_id + ".mp4")
             touch = envelope.with_name(recording_id + ".touch.json")
             result = dict(recording_id=recording_id, state="partial", reason=f"{type(exc).__name__}: {exc}",
                           video=str(video) if video.is_file() else None, touch=str(touch) if touch.is_file() else None)
+        report_stage("writing_receipt")
         write_json(envelope.parent / "result.json", result)
+        report_stage("finished")
     finally:
-        signal.signal(signal.SIGINT, previous)  # Ctrl+C can dismiss the console once the receipt is durable.
+        signal.signal(signal.SIGINT, previous)
+        events.put(None)
+        writer.join()  # Drain the journal before displaying the final receipt.
     print(json.dumps(result, ensure_ascii=False, indent=2), flush=True)
     # Keep locations readable before Windows disposes of the dedicated console.
     if sys.stdin.isatty():

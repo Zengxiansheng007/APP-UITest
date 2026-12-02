@@ -151,9 +151,21 @@ def run_windows_console_fixture():
     sent = []
 
     def ctrl_c(phase):
+        title = ctypes.create_unicode_buffer(256)
+        ctypes.windll.kernel32.GetConsoleTitleW(title, len(title))
+        assert transport.recording[:8] in title.value, title.value
         if not ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, 0):  # CTRL_C_EVENT, this console only.
             raise ctypes.WinError()
-        real_sleep(.15)  # Give the console's asynchronous control handler time to deliver SIGINT.
+        journal = envelope.with_name("terminal-events.jsonl")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            lines = journal.read_bytes().split(b"\n")[:-1] if journal.exists() else []
+            if sum(json.loads(line)["event"] == "sigint" for line in lines) > len(sent):
+                break
+            real_sleep(.02)  # Windows delivers the control event asynchronously.
+        else:
+            raise AssertionError("Stop event was not persisted during capture")
+        assert not envelope.with_name("result.json").exists()
         sent.append(phase)
 
     def tick(seconds):
@@ -222,6 +234,12 @@ class TerminalCaptureTest(unittest.TestCase):
                             child.communicate()
                     self.assertEqual(child.returncode, 0, output)
                     expected = ["ready", "sealing"] if repeat else ["ready"]
+                    self.assertIn(b"Ctrl+C", output)
+                    events = [json.loads(line) for line in Path(result["terminal_log"]).read_text("utf-8").splitlines()]
+                    signals = [e["stage"] for e in events if e["event"] == "sigint"]
+                    self.assertEqual(signals, ["recording", "validating"] if repeat else ["recording"])
+                    self.assertEqual([e["stage"] for e in events if e["event"] == "stage"],
+                                     ["starting", "recording", "stopping", "validating", "writing_receipt", "finished"])
                     self.assertTrue(output.rstrip().endswith(json.dumps(expected).encode()), output)
                     receipt = json.loads(Path(result["result"]).read_text("utf-8"))
                     self.assertEqual(receipt["state"], "partial" if damaged else "complete", receipt)
@@ -279,6 +297,7 @@ class TerminalCaptureTest(unittest.TestCase):
                           patch.object(record_entry, "video_info", verify_after_stop),
                           patch.object(record_entry, "os", SimpleNamespace(name="nt", environ=os.environ)),
                           patch.object(record_live, "subprocess", native_proc),
+                          patch.object(record_live, "set_terminal_title"),
                           patch.object(record_live, "adb", transport.adb),
                           patch.object(record_live, "time", SimpleNamespace(sleep=tick,
                                        monotonic=Mock(side_effect=[0, 1, 14]))),
@@ -294,6 +313,14 @@ class TerminalCaptureTest(unittest.TestCase):
                     self.assertEqual(ready, "可以开始" in output.getvalue())
                     self.assertEqual("complete" if fault in (None, "repeat-stop", "delayed-first-frame") else "partial", result["state"], result)
                     self.assertIs(old_handler, signal.getsignal(signal.SIGINT))
+                    events = [json.loads(line) for line in Path(launched["terminal_log"]).read_text("utf-8").splitlines()]
+                    received = [e["stage"] for e in events if e["event"] == "sigint"]
+                    if fault == "early-stop":
+                        self.assertEqual(received, ["starting"])
+                    if before_spawn:
+                        self.assertEqual(received, [])
+                    if received:
+                        self.assertIn("已收到 Ctrl+C", output.getvalue())
                     if fault == "restore-disconnected":
                         self.assertIn("重连原设备后执行", result["reason"])
                         self.assertIn("--user 10 put system show_touches 0", result["reason"])
