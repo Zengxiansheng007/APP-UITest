@@ -5,6 +5,7 @@ import re
 from tempfile import TemporaryDirectory
 
 from .alignment import align, contains, observations, public_input_value, read_contacts
+from .frame_clock import frame_clock
 from .case_projection import project
 from .computer import read, write
 from .handoff import FIELDS, MODES, _candidate
@@ -54,18 +55,12 @@ def phone_source(root, path, pilot, binding, request):
     if alignment.get("verified") is not True or not alignment.get("checks"):
         raise ValueError("手机候选缺少独立中段触点核验结果，请从双原件重新转写")
     checks = {c["event_id"]: c for c in alignment["checks"]}
-    origin = pair["video_origin_device_ms"]
-    offset, scale = pair["video"]["first_pts_ms"], 1
     anchors = item.get("alignment_anchors", pair.get("anchors"))
-    if anchors:
+    if anchors or pair["evidence_kind"] != "simulated":
         times, _, _ = observations(video, pair, dict(ffmpeg=request.get("ffmpeg")))
-        ordered = list(contacts.values())
-        if (len(anchors) != 2 or [a["event_id"] for a in anchors] != [ordered[0]["event_id"], ordered[-1]["event_id"]]
-                or not 0 <= anchors[0]["frame"] < anchors[1]["frame"] < len(times)):
-            raise ValueError("首尾校准帧与同次录制不符")
-        origin = ordered[0]["start_ms"]
-        offset = times[anchors[0]["frame"]]
-        scale = (times[anchors[1]["frame"]] - offset) / (ordered[-1]["start_ms"] - origin)
+    else:
+        times = [pair["video"]["first_pts_ms"]]
+    clock = frame_clock(video, pair, times, list(contacts.values()), anchors, request)
     used = set()
     if not item["steps"] or len(case["steps"]) != len(item["steps"]):
         raise ValueError("手机候选步骤不完整")
@@ -80,16 +75,17 @@ def phone_source(root, path, pilot, binding, request):
         used.update(ids)
         expected_start = min(contacts[i]["start_ms"] for i in ids)
         expected_end = max(contacts[i]["end_ms"] for i in ids)
-        if [start, end] != [round(offset + (stamp-origin)*scale) for stamp in (expected_start,expected_end)]:
+        if [start, end] != [clock.project(stamp) for stamp in (expected_start,expected_end)]:
             raise ValueError("视频时段与原始触点的时间映射不符")
         for event_id in ids:
             check = checks.get(event_id)
             contact = contacts[event_id]
             point = contact["points"][0]
             xy = [point["x"], point["y"]]
-            mapped = round(offset + (contact["start_ms"]-origin)*scale)
+            mapped = clock.project(point["device_ms"])
             if (not check or check.get("passed") is not True or mapped != check["mapped_ms"]
                     or xy != check["xy"] or abs(check["observed_ms"]-mapped) != check["error_ms"]
+                    or (clock.uncertainty and clock.error_bound(point["device_ms"], check["observed_ms"]) > 100)
                     or check["error_ms"] > 100 or not contains(check["bounds"], xy)
                     or not contains(check["bounds"], check["observed_xy"])):
                 raise ValueError("独立触点核验未通过，请核对中段时差和落点")

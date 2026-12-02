@@ -9,6 +9,7 @@ import sys
 import time
 
 from .device import adb as device_adb
+from .frame_clock import sample_bridge
 from .record_entry import collect, decoder, video_info, write_json
 
 
@@ -159,6 +160,7 @@ class AndroidCapture:
                     x_range=axes[0], y_range=axes[1])
         self.prepare_visible_touches(pair)
         self.spawn("getevent", "getevent -lt " + self.node, self.video.parent / "getevent.raw")
+        sample_bridge(self, pair, "before")
         pair["video_origin_device_ms"] = self.clock()  # Earliest possible first frame, conservative for end coverage.
         self.start_part(pair["video_origin_device_ms"])
         deadline = time.monotonic() + 12
@@ -222,6 +224,8 @@ class AndroidCapture:
 
     def finish(self, pair):
         failures = []
+        if "clock_bridge" in pair:
+            sample_bridge(self, pair, "after")
         try:
             self.finish_processes(pair)
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:

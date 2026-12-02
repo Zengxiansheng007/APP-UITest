@@ -47,8 +47,8 @@ def summarize(group, checks, slop):
     return result
 
 
-def gestures(request):
-    result = align(request)
+def gestures(request, *, inspect_unmapped=False):
+    result = align(request, inspect_unmapped=inspect_unmapped)
     checks = {c["event_id"]: c for c in result["checks"] if c["passed"]}
     # Use video-relative jitter tolerance so resizing a recording preserves its gestures.
     slop = max(2, min(result["video_size"])*0.03)

@@ -32,7 +32,7 @@ def decoder(request):
     return executable
 
 
-def video_info(video, request):
+def video_info(video, request, include_times=False):
     # Decode all frames. Container duration alone can outlive the last decodable frame.
     proc = subprocess.run([decoder(request), "-nostdin", "-xerror", "-i", str(video), "-map",
                            "0:v:0", "-vf", "showinfo", "-an", "-f", "null", "-"],
@@ -42,7 +42,8 @@ def video_info(video, request):
     if proc.returncode or not frames:
         raise ValueError("MP4 画面不能完整解码")
     first, last = frames[0], frames[-1]
-    return dict(first_pts_ms=round(float(first[0])*1000), last_pts_ms=round(float(last[0])*1000),
+    return dict(**({"times": [round(float(f[0])*1000) for f in frames]} if include_times else {}),
+                first_pts_ms=round(float(first[0])*1000), last_pts_ms=round(float(last[0])*1000),
                 frame_count=len(frames), size=[int(first[1]), int(first[2])])
 
 
@@ -126,6 +127,7 @@ def collect(request, pilot, directory, recording_id, *, stop_requested=lambda: F
                 pilot={k:pilot.get(k) for k in ("package","version","apk_sha256","goal","role","start_state","data","success")},
                 state="partial", ready=False, valid_device_ms=None, video=None, raw_getevent="", anchors=[],
                 started_utc=datetime.now(timezone.utc).isoformat(), notices=[], reason="采集尚未完成")
+    video_end = None
     previous_end = None
     if "goals" in pilot:
         pair["pilot"]["goals"] = pilot["goals"]  # Preserve optional goal boundaries in the two-file recording.
@@ -175,16 +177,30 @@ def collect(request, pilot, directory, recording_id, *, stop_requested=lambda: F
             with video.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             pair["video"] = dict(file=video.name, sha256=digest)
-            info = video_info(video, request)
+            info = video_info(video, request, include_times=True)
+            times = info.pop("times")
             info["duration_ms"] = info["last_pts_ms"] - info["first_pts_ms"]
             pair["video"].update(info)
             if pair["valid_device_ms"]:
                 start, end = pair["valid_device_ms"]
                 video_end = pair["video_origin_device_ms"] + info["duration_ms"]
-                pair["valid_device_ms"] = [start, min(end, video_end)] if video_end >= start else None
+                if pair["evidence_kind"] == "live":
+                    from .frame_clock import frame_clock
+                    # The prelaunch reading bounds end coverage only. It cannot map a touch to a frame.
+                    pair["video_coverage_method"] = "prelaunch-conservative-end"
+                    try:
+                        clock = frame_clock(video, pair, times, [], [], request)
+                    except ValueError as exc:
+                        pair["video_coverage_detail"] = str(exc)
+                    else:
+                        from math import floor, ceil
+                        start = max(start, ceil(clock.origin + times[0] - clock.offset + clock.uncertainty))
+                        video_end = floor(clock.origin + times[-1] - clock.offset - clock.uncertainty)
+                        pair["video_coverage_method"] = clock.method
+                pair["valid_device_ms"] = [start, min(end, video_end)] if min(end, video_end) >= start else None
         if pair["ready"] and not reason:
             last = last_release(pair["raw_getevent"])
-            if not pair["video"] or last - pair["video_origin_device_ms"] > pair["video"]["duration_ms"]:
+            if video_end is None or last > video_end:
                 raise ValueError("末次触点缺少对应的可播放画面")
             if not pair["valid_device_ms"] or not pair["valid_device_ms"][0] <= last <= pair["valid_device_ms"][1]:
                 raise ValueError("末次触点超出有效区间")
