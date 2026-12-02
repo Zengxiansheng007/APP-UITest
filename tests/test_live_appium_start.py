@@ -37,8 +37,9 @@ class LiveAppiumStartTests(unittest.TestCase):
                 with self.subTest(fault=fault), patch('p0.device.load_pilot', return_value=pilot), patch(
                         'p0.device.observe', side_effect=observation) as observe:
                     uri = 'ui://appium-mcp/session-dashboard/' + ('other' if fault == 'wrong-session' else session)
-                    dashboard = dict(uri=uri, mimeType='text/html', text='<label>UDID</label><value><code>' +
-                                     ('other' if fault == 'wrong-serial' else serial) + '</code></value>')
+                    dashboard = dict(uri=uri, mimeType='text/html', text='<label>UDID</label>\n'
+                                     '<value><code style="font-size: 12px;"><span>' +
+                                     ('other' if fault == 'wrong-serial' else serial) + '</span></code></value>')
                     receipt = dict(content=[dict(type='text', text='ANDROID session created successfully with ID: ' +
                                                  session + '\nPlatform: Android'), dict(type='resource', resource=dashboard)])
                     common = dict(req, evidence_kind='live', session_receipt=receipt)
