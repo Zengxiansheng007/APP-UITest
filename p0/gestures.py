@@ -29,6 +29,8 @@ def summarize(group, checks, slop):
     if len(group) > 1:
         result["kind"] = "multi_touch"
         return result
+    if first.get("partial_points"):
+        return dict(result, kind="unknown", status="needs_review", reason=first["review_reason"])
     x, y = points[0]["x"], points[0]["y"]
     travel = max(hypot(p["x"]-x, p["y"]-y) for p in points)
     if travel > slop:

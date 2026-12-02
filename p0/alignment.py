@@ -74,16 +74,25 @@ def read_contacts(pair):
             for index in changed:
                 current = slots[index]
                 if "contact" in current:
+                    if "X" not in current or "Y" not in current:
+                        # Type B reports changes. A slot's initial absent axis is unknowable from this stream.
+                        contact = current["contact"]
+                        contact["review_reason"] = "该槽首次按下的原始坐标不完整，落点和手势待核"
+                        contact.setdefault("partial_points", []).append(
+                            dict(device_ms=stamp, raw_x=current.get("X"), raw_y=current.get("Y")))
+                        continue
                     x, y = coordinates(pair, current["X"], current["Y"])
                     current["contact"]["points"].append(dict(device_ms=stamp, x=x, y=y,
                                                             raw_x=current["X"], raw_y=current["Y"]))
             for index in released:
-                contact = slots[index].pop("contact")
+                if "contact" not in slots[index]:
+                    raise ValueError("触点释放缺少对应的按下记录")
+                contact = slots[index].pop("contact")  # Both axis values persist for the next tracking ID.
                 contact["end_ms"] = stamp
             changed.clear()
             released.clear()
     lo, hi = pair["valid_device_ms"]
-    if changed or released or not contacts or any(not c["points"] or c["end_ms"] is None or
+    if changed or released or not contacts or any(c["end_ms"] is None or
             not lo <= c["start_ms"] <= c["end_ms"] <= hi for c in contacts):
         raise ValueError("触点接触不完整或超出有效区间")
     return contacts
@@ -170,6 +179,8 @@ def observations(video, pair, request, *, decode_markers=True):
 
 def marker_onsets(contacts, markers):
     """Associate ordered position changes, without consulting the projected clock."""
+    if any(c.get("partial_points") for c in contacts):
+        return {}  # An unknown onset breaks the ordered dot correspondence. Individual annotations still work.
     visual = []
     for marker in markers:
         xy = marker["observed_xy"]
@@ -229,9 +240,15 @@ def align(request, *, inspect_unmapped=False):
         raise ValueError("首尾校准手点和帧不可作为独立抽查")
     for c in contacts:
         event = c["event_id"]
+        o = next((o for o in manual if o["event_id"] == event), None)
+        if c.get("partial_points"):
+            # Later coordinates cannot locate the original down. Keep this contact available for review.
+            c["calibration"] = event in calibration
+            if o is not None or auto:
+                checks.append(dict(event_id=event, passed=False, reason=c["review_reason"]))
+            continue
         p = c["points"][0]
         xy, mapped = [p["x"], p["y"]], p["video_ms"]
-        o = next((o for o in manual if o["event_id"] == event), None)
         if auto:
             o = onsets.get(event)
             if o and c in (contacts[0], contacts[-1]) and o["control"] == "calibration":
