@@ -8,9 +8,14 @@
 
 | Date | Change ID | Section | Change Type | Summary | Status |
 |---|---|---|---|---|---|
+| 2026-12-02 | CR-20261202-020 | 手机手录 | changed | 合并有证据的同字段输入 | validated |
 | 2026-12-02 | CR-20261202-005 | 手机手录 | changed | 补充新对话直接转写、原帧核对与缺证处理 | validated |
 
 ## Detailed Records
+
+### CR-20261202-020 · 手机输入功能视图
+
+在一次转写内看帧、保留按键来源，并提供可读的功能步骤。详见[CR-20261202-020](../entries/2026/2026-12/CR-20261202-020-functional-input.md)。
 
 见[键入取证与逐步业务澄清](../entries/2026/2026-12/CR-20261202-018-input-rules.md)。
 
