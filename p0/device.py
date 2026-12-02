@@ -150,7 +150,14 @@ def check_start(pilot, observation):
     return differences
 
 
-def observe(pilot, *, transport=None):
+def visible_texts(source, package):
+    return [value for node in ET.fromstring(source).iter()
+            if node.get("package") == package and node.get("visible-to-user") != "false"
+            and node.get("displayed") != "false"
+            for key in ("text", "content-desc") if (value := node.get(key))]
+
+
+def observe(pilot, *, transport=None, page_source=None):
     serial = pilot["serial"]
     package = pilot["package"]
     validate_package(package)
@@ -185,14 +192,13 @@ def observe(pilot, *, transport=None):
     screenshot = run("exec-out", "screencap", "-p")
     if not screenshot.startswith(b"\x89PNG\r\n\x1a\n"):
         raise RuntimeError("未能读取设备 PNG 画面")
-    remote = f"/data/local/tmp/p0-{uuid.uuid4().hex}.xml"
-    try:
-        shell("uiautomator", "dump", remote)
-        tree = ET.fromstring(run("exec-out", "cat", remote))
-        texts = [value for node in tree.iter("node") if node.get("package") == package and node.get("visible-to-user") != "false"
-                 for key in ("text", "content-desc")
-                 if (value := node.get(key))]
-    finally:
-        shell("rm", "-f", remote)
+    if page_source is None:
+        remote = f"/data/local/tmp/p0-{uuid.uuid4().hex}.xml"
+        try:
+            shell("uiautomator", "dump", remote)
+            page_source = run("exec-out", "cat", remote)
+        finally:
+            shell("rm", "-f", remote)
+    texts = visible_texts(page_source, package)
     return dict(serial=serial, package=actual_package, version=version[1].strip() if version else "",
                 activity=activity, texts=texts, screenshot=screenshot, apk_sha256=installed_digest)

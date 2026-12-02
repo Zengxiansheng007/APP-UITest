@@ -8,7 +8,7 @@ import time
 from uuid import uuid4
 import xml.etree.ElementTree as ET
 
-from . import prepare_entry, verify_entry
+from . import device, prepare_entry, verify_entry
 from .explore import ObservationGap, locate, validate
 from .exploration import load_json, save_json
 from .explore_model import ask_provider
@@ -18,7 +18,7 @@ PREFIX = "mcp__appium_mcp__"
 W3C_ID = "element-6066-11e4-a52e-4f735466cecf"
 
 
-def payload(receipt):
+def payload(receipt, call):
     if not isinstance(receipt, dict) or receipt.get("isError"):
         raise ObservationGap("Appium MCP 调用失败，请检查会话、权限及连接")
     value = receipt.get("structuredContent")
@@ -27,6 +27,18 @@ def payload(receipt):
         if not pieces:
             raise ObservationGap("工具未返回文本或结构化读数")
         value = "\n".join(pieces)
+        if call["tool"] == PREFIX + "appium_get_page_source" and value.startswith("Page source retrieved successfully:"):
+            wrapped = re.fullmatch(r"Page source retrieved successfully:\s*```xml\s+(<.*>)\s*```\s*", value, re.S)
+            if not wrapped:
+                raise ObservationGap("Appium 控件树成功回执格式无效")
+            return wrapped[1]
+        if call["tool"] == PREFIX + "appium_get_element_attribute" and value.startswith("elementId '"):
+            uid = re.escape(call["arguments"]["elementUUID"])
+            attr = re.escape(call["arguments"]["attribute"])
+            match = re.fullmatch(rf"""elementId '{uid}'\r?\nAttribute "{attr}" of element {uid}: (.*)""", value, re.S)
+            if not match:
+                raise ObservationGap("独立属性回执与当前元素或属性不符")
+            return match[1]
         if value.lstrip().startswith(("{", "[")):
             try:
                 value = json.loads(value)
@@ -102,9 +114,15 @@ def matches_publication(release, step, plan):
 
 def begin(request, root, release):
     packet = release["handoff"]
-    preparation = prepare_entry.check({**request, "action": "recheck"})
-    if preparation["status"] != "ready":
-        return dict(status="blocked", route="app-prepare", differences=preparation["differences"])
+    kind = request["evidence_kind"]
+    pilot = device.load_pilot(root)
+    if pilot.get("evidence_kind", "live") != kind:
+        raise ValueError("起点核对必须使用已绑定的证据类型")
+    preparation = None
+    if kind != "live":
+        preparation = prepare_entry.check({**request, "action": "recheck"})
+        if preparation["status"] != "ready":
+            return dict(status="blocked", route="app-prepare", differences=preparation["differences"])
     case = packet["case"]
     plans = request["plans"]
     if len(plans) != len(case["steps"]) or not plans:
@@ -121,13 +139,35 @@ def begin(request, root, release):
         return dict(status="blocked", route="app-prepare", differences=["需先在绑定设备建立 Appium 会话"])
     folder = root / "explorations" / uuid4().hex
     folder.mkdir(parents=True)
-    trace = dict(status="running", formal=True, evidence_kind=preparation["evidence_kind"],
-                 session=session, pilot=preparation["pilot"], start=prepare_entry.capture_start(preparation["observation"], folder),
+    trace = dict(status="running", formal=True, evidence_kind=kind,
+                 session=session, pilot=pilot, start=None,
                  plans=plans, steps=[], calls=[], model_enabled=False,
                  manifest_sha256=packet["publication"]["manifest_sha256"],
                  review=dict(id=packet["review_id"], version=packet["version"], state="final", case=case))
+    if preparation:
+        trace["start"] = prepare_entry.capture_start(preparation["observation"], folder)
+    else:
+        trace["start_context"] = request.get("context", {})
+        trace["dashboard_serial"] = dashboard_serial(request.get("session_receipt"), session)
     start_step(trace)
     return persist(folder, trace)
+
+
+def dashboard_serial(receipt, session):
+    if not isinstance(receipt, dict) or receipt.get("isError"):
+        return None
+    content = receipt.get("content", [])
+    creation = "ANDROID session created successfully with ID: " + session
+    if not any(item.get("type") == "text" and item.get("text", "").splitlines()[:1] == [creation]
+               for item in content):
+        return None
+    resources = [item["resource"] for item in content if item.get("type") == "resource"
+                 and item.get("resource", {}).get("uri") == "ui://appium-mcp/session-dashboard/" + session
+                 and item["resource"].get("mimeType") == "text/html"]
+    if len(resources) != 1:
+        return None
+    identifiers = re.findall(r"<label>UDID</label>\s*<value><code>([^<>]+)</code></value>", resources[0].get("text", ""))
+    return identifiers[0] if len(identifiers) == 1 else None
 
 
 def persist(folder, trace):
@@ -147,16 +187,28 @@ def advance(folder, trace, value):
         identity = value if isinstance(value, dict) else {}
         identifiers = [identity[key] for key in ("udid", "serial", "serialNumber", "realDeviceSerial")
                        if isinstance(identity.get(key), str) and identity[key]]
+        if trace.get("dashboard_serial") and identity.get("androidId"):
+            identifiers.append(trace["dashboard_serial"])
         trace["identity_check"] = dict(sessionId=trace["session"], expected_serial=trace["pilot"]["serial"],
                                        observed_serials=identifiers)
         if not identifiers or any(identifier != trace["pilot"]["serial"] for identifier in identifiers):
             raise ObservationGap("Appium 会话未返回与试点设备一致的序列号")
         trace["session_device"] = dict(sessionId=trace["session"], serial=identifiers[0])
-        source(trace, "before")
-    elif phase in ("before", "after"):
+        source(trace, "start" if trace["start"] is None else "before")
+    elif phase in ("start", "before", "after"):
         raw = value.get("source") if isinstance(value, dict) else value
         if not isinstance(raw, str):
             raise ObservationGap("缺少当次原始控件树")
+        if phase == "start":
+            (folder / "start.xml").write_bytes(raw.encode("utf-8"))
+            checked = prepare_entry.check(dict(action="recheck", root=str(folder.parent.parent),
+                                               evidence_kind="live", context=trace["start_context"]), page_source=raw)
+            trace["start"] = prepare_entry.capture_start(checked["observation"], folder)
+            trace["start"]["source"] = "start.xml"
+            trace["start"]["source_sha256"] = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+            if checked["status"] != "ready":
+                raise ObservationGap("；".join(checked["differences"]))
+            phase = trace["phase"] = "before"
         name = f"{step['index']}-{phase}-{uuid4().hex}.xml"
         original = raw.encode("utf-8")
         (folder / name).write_bytes(original)
@@ -252,6 +304,8 @@ def run(request: dict) -> dict:
             step = active_step(trace)
             result = step["result"]
             action = request["action"]
+            if trace.get("phase") == "start" and action != "reply":
+                raise ValueError("请先完成本次会话起点核对")
             if not trace.get("session_device") and (trace.get("phase") != "identity" or action != "reply"):
                 raise ValueError("请回 app-prepare 核对本次 Appium 会话与设备序列号")
             if action == "refine":
@@ -300,10 +354,10 @@ def run(request: dict) -> dict:
                 trace["next"] = None
                 trace["calls"].append(dict(step=step["index"], **call))
                 try:
-                    advance(folder, trace, payload(request["receipt"]))
-                except (ObservationGap, ET.ParseError) as exc:
+                    advance(folder, trace, payload(request["receipt"], call))
+                except (ValueError, RuntimeError, OSError, ET.ParseError) as exc:
                     result.update(status="pending", reason=str(exc), actual=None)
-                    if trace["phase"] == "identity":
+                    if trace["phase"] in ("identity", "start"):
                         trace.update(status="blocked", route="app-prepare")
                     else:
                         trace.update(status="pending", route="app-prepare" if result["action_state"] == "uncertain" else "observe")
