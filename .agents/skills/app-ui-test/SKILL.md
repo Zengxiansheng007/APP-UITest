@@ -1,9 +1,9 @@
 ---
-name: app-uitest
+name: app-ui-test
 description: 从 Android 工作台或独立请求办理真机准备、录制转写、用例交接、Appium 探索、证据核验、固定回放及离线报告。Use for Android P0 workflows and reading previous APP-UITest pilot artifacts.
 ---
 
-# Android P0 工作台
+# APP-UI-TEST
 
 在包含 `p0/` 的 APP 安装目录运行 `python -m p0 --root <试点目录>` 打开工作台。`python -m p0 list` 查看本端发布的承办入口和版本。单项调用使用 `python -m p0 invoke <完整入口名> --request <UTF-8请求.json>`，读取返回的入口、实际加载位置及结果。各项请求字段见该入口的 SKILL.md。
 

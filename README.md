@@ -15,7 +15,7 @@ python -m p0 --root runs/qwen
 
 可从“打开 Inspector / IDE”选择已安装的调试工具。固化前修改业务规则时，先保存交接用例的新修订，并在原录制入口更新转写。重新对照候选、完成两次评审并发布后，旧交接原文保存在试点的 `handoff-history` 目录。
 
-完整操作见[项目 Skill](.agents/skills/app-uitest/SKILL.md)。在工作台的「项目 Skill」页选择承办入口，或运行 `python -m p0 list` 查看版本，再用 `python -m p0 invoke <入口名> --request <请求.json>` 办理。每个试点使用独立目录。正式分支保留发布清单、业务源用例、测试数据及中文四列表格，试点目录保存录制、评审历史及尝试原件。
+完整操作见[APP-UI-TEST 项目 Skill](.agents/skills/app-ui-test/SKILL.md)。在工作台的「项目 Skill」页选择承办入口，或运行 `python -m p0 list` 查看版本，再用 `python -m p0 invoke <入口名> --request <请求.json>` 办理。每个试点使用独立目录。正式分支保留发布清单、业务源用例、测试数据及中文四列表格，试点目录保存录制、评审历史及尝试原件。
 
 手机手录还需要 FFmpeg。可将可执行文件的绝对路径放入当前进程的 `P0_FFMPEG`，或将 ffmpeg 加入 PATH。在「手机手点」页填写已核对的触屏节点并启动可见终端。两路均就绪后在手机上操作，最后在该终端按一次 Ctrl+C。用「打开双原件并转写」选择同次 MP4 和触点文件。已有静态画面录制仍可从历史入口重开。
 
@@ -35,7 +35,7 @@ python -m examples.pilot_simulation runs/my-order --ffmpeg (Get-Command ffmpeg).
 
 完成后打开该目录中的 `simulation-result.json`，其中列出了固化脚本与两次独立回放的离线 HTML。正向回放应读到 `SIM-A001`，错误预期对照应在同一步报告预期 `SIM-B999`、实测 `SIM-A001`。设备操作、厂商请求和评审人在此演练中均为模拟。逐票结果与延期验收见 [v1.1 模拟交付](docs/v1.1-simulation.md)。
 
-只想从录制稿编写中文用例时，可把 [同次模拟 MP4 与触点文件](examples/fixtures/order-handset) 交给项目的 `app-uitest`，说明「把这两个文件转成功能测试用例」。命令行可传入下面的请求，`root` 用于保存生成的候选。如果 FFmpeg 不在 PATH 中，请先设置 `P0_FFMPEG`。
+只想从录制稿编写中文用例时，可把 [同次模拟 MP4 与触点文件](examples/fixtures/order-handset) 交给项目的 `app-ui-test`，说明「把这两个文件转成功能测试用例」。命令行可传入下面的请求，`root` 用于保存生成的候选。如果 FFmpeg 不在 PATH 中，请先设置 `P0_FFMPEG`。
 
 ```json
 {
@@ -48,7 +48,7 @@ python -m examples.pilot_simulation runs/my-order --ffmpeg (Get-Command ffmpeg).
 }
 ```
 
-将请求保存为 UTF-8 JSON，从仓库根目录执行 `python -m p0 invoke app-uitest --request 请求.json`。
+将请求保存为 UTF-8 JSON，从仓库根目录执行 `python -m p0 invoke app-ui-test --request 请求.json`。
 
 ```powershell
 python -m unittest discover -s tests -v

@@ -142,7 +142,8 @@ def app_entries(root):
                for key, row in release["entries"].items()}
     for key, value in locks["upstream"].items():
         entries[key] = dict(path=value["location"], version=value["version"])
-    entries["app-uitest"] = dict(path=".agents/skills/app-uitest", version=release["version"])
+    root_skill = release.get("root_skill", release["owner"])
+    entries[root_skill] = dict(path=f".agents/skills/{root_skill}", version=release["version"])
     return entries
 
 
@@ -202,7 +203,7 @@ def upgrade(host, platform, name, package, version):
         raise ValueError("无效版本号")
     with transaction(host, platform, write=True) as (base, db):
         old, files, entries = record(db, base, current(db))
-        if name not in entries or name in {"ui-test", "app-uitest"}:
+        if name not in entries or name in {"ui-test", "app-uitest", "app-ui-test"}:
             raise ValueError(f"请选择本端子 Skill {name}")
         if not (package / "SKILL.md").is_file() or f"name: {name}" not in (package / "SKILL.md").read_text(encoding="utf-8-sig").splitlines():
             raise ValueError(f"包名称不符 {name} {package}")
@@ -259,6 +260,8 @@ def check(root, files, entries, name):
 
 
 def run(host, platform, name, args, script=None, revision=None):
+    if platform == "app" and name in ("APP-UI-TEST", "app-ui-test"):
+        name = "app-uitest"  # Resume operations using the entry registered by their original revision.
     with transaction(host, platform, write=platform == "app") as (base, db), tempfile.TemporaryDirectory() as temp:
         selected = current(db)
         body = {}
@@ -291,6 +294,8 @@ def run(host, platform, name, args, script=None, revision=None):
                     raise ValueError("缺少此次操作的启动修订，请核对原安装后显式指定 --revision")
         revision = revision or selected
         root, files, entries = record(db, base, revision)
+        if platform == "app" and name == "app-uitest" and "app-ui-test" in entries:
+            name = "app-ui-test"
         bindings = check(root, files, entries, name)
         if platform == "app":
             if script:

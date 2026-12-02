@@ -42,3 +42,16 @@ class InstallTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             install(self.dest, self.root / "source")
         self.assertTrue(diagnose(self.dest)["ok"])
+
+    def test_renamed_skill_and_legacy_command_route_from_installed_copy(self):
+        result = diagnose(self.dest)
+        self.assertIn("app-ui-test", result["platform_entries"])
+        self.assertFalse((self.dest / ".agents/skills/app-uitest").exists())
+        request = self.root / "request.json"
+        request.write_text(json.dumps(dict(entry="app-report", input={})), encoding="utf-8")
+        for name, router in (("app-ui-test","app-ui-test"), ("APP-UI-TEST","app-ui-test"), ("app-uitest","app-uitest")):
+            with self.subTest(name=name):
+                run = subprocess.run([sys.executable, "-m", "p0", "invoke", name, "--request", str(request)],
+                                     cwd=self.dest, capture_output=True)
+                receipt = json.loads(run.stdout)
+                self.assertEqual((receipt["entry"], receipt["routed_by"]), ("app-report", router))

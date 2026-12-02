@@ -1,11 +1,11 @@
 ---
 name: android-p0-workbench
-description: 以旧版 Android P0 工作台名称打开既有试点或进入新版 app-uitest。Use when reopening an Android workbench pilot by its original skill name.
+description: 以旧版 Android P0 工作台名称打开既有试点或进入新版 app-ui-test。Use when reopening an Android workbench pilot by its original skill name.
 ---
 
 # Android P0 工作台兼容入口
 
-调用本项目的 [app-uitest](../app-uitest/SKILL.md)，传入用户给定的试点目录和任务。从包含 p0 的目录运行 `python -m p0 --root <试点目录>` 可重开历史评审、两类录制及报告。查询某一步时转交 app-evidence。
+调用本项目的 [APP-UI-TEST](../app-ui-test/SKILL.md)，传入用户给定的试点目录和任务。从包含 p0 的目录运行 `python -m p0 --root <试点目录>` 可重开历史评审、两类录制及报告。查询某一步时转交 app-evidence。
 
 ## Validation
 

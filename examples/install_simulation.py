@@ -50,11 +50,11 @@ def probe(root):
                      outline_request="gate.json", rules=[rule]))
 
     def discover(**kwargs):
-        return call("app-uitest", dict(intent="按 PRD 梳理测试点", input=dict(prd=str(prd), **kwargs)))
+        return call("app-ui-test", dict(intent="按 PRD 梳理测试点", input=dict(prd=str(prd), **kwargs)))
 
     assert discover()["result"]["status"] == "needs_outline"
     response = discover(review_request=str(draft), output=str(root / "待评审"))
-    assert response["entry"] == "test-point-discovery" and response["routed_by"] == "app-uitest", response
+    assert response["entry"] == "test-point-discovery" and response["routed_by"] == "app-ui-test", response
     assert response["result"]["points"][0]["expected"] == rule["expected"], response
     assert rule["expected"] in Path(response["result"]["path"]).read_text(encoding="utf8")
     prd.write_text(text + " 模拟变更", encoding="utf8")
