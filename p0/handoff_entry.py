@@ -81,6 +81,8 @@ def phone_source(root, path, pilot, binding, request):
         for event_id in ids:
             check = checks.get(event_id)
             contact = contacts[event_id]
+            if contact.get("partial_points"):
+                raise ValueError("触点缺少原始按下坐标，请核对或补录")
             point = contact["points"][0]
             xy = [point["x"], point["y"]]
             mapped = clock.project(point["device_ms"])

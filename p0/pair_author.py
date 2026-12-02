@@ -14,7 +14,7 @@ from .record_entry import decoder
 from .review import questions
 
 
-VERBS = {"tap": "点按", "long_press": "长按", "swipe": "滑动", "multi_touch": "多指操作待核"}
+VERBS = {"tap": "点按", "long_press": "长按", "swipe": "滑动", "multi_touch": "多指操作待核", "unknown": "落点及手势待核"}
 DIRECTIONS = {"up": "向上", "down": "向下", "left": "向左", "right": "向右", "return": "往返"}
 
 

@@ -60,3 +60,73 @@ class GestureTest(unittest.TestCase):
         call = invoke("app-record", dict(self.request, observations=[wrong]))
         self.assertFalse(call["result"]["verified"])
         self.assertEqual([], call["result"]["gestures"])
+
+    def test_first_use_of_slot_with_only_y_keeps_earlier_gestures(self):
+        path = Path(self.request["touch"])
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            sample = Path(temp) / path.name
+            pair = json.loads(path.read_text("utf-8"))
+            # Reduced final contact of recording 25594607, translated into the fixture clock.
+            pair["raw_getevent"] += """
+[ 14.450000] EV_ABS ABS_MT_SLOT 00000009
+[ 14.450000] EV_ABS ABS_MT_TRACKING_ID 000010a2
+[ 14.450000] EV_ABS ABS_MT_POSITION_Y 000008c8
+[ 14.450000] EV_SYN SYN_REPORT 00000000
+[ 14.455000] EV_ABS ABS_MT_TRACKING_ID ffffffff
+[ 14.455000] EV_SYN SYN_REPORT 00000000
+"""
+            sample.write_text(json.dumps(pair))
+            seen = dict(event_id="T0002", frame=14, observed_xy=[55,38],
+                        bounds=[4,20,156,56], control="search")
+            call = invoke("app-record", dict(self.request, touch=str(sample), observations=[seen]))
+            self.assertEqual("returned", call["status"], call)
+            actions = call["result"]["gestures"]
+            self.assertEqual("identified", actions[1]["status"])
+            self.assertEqual(("unknown", "needs_review"), (actions[-1]["kind"], actions[-1]["status"]))
+            contact = actions[-1]["contacts"][0]
+            self.assertEqual([], contact["points"])
+            self.assertEqual(dict(device_ms=14450, raw_x=None, raw_y=2248), contact["partial_points"][0])
+            partial = dict(seen, event_id="T0013", frame=111)
+            observed = invoke("app-record", dict(self.request, touch=str(sample), observations=[seen,partial]))
+            self.assertFalse(observed["result"]["verified"])
+            failed = observed["result"]["checks"][-1]
+            self.assertEqual(("T0013", False), (failed["event_id"], failed["passed"]))
+            self.assertIn("坐标不完整", failed["reason"])
+
+    def test_released_slot_retains_its_own_axes_when_new_finger_repeats_position(self):
+        path = Path(self.request["touch"])
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            sample = Path(temp) / path.name
+            pair = json.loads(path.read_text("utf-8"))
+            # Slot 1's last complete position was (1300,1900), released before slot 0.
+            pair["raw_getevent"] += """
+[ 14.450000] EV_ABS ABS_MT_SLOT 00000001
+[ 14.450000] EV_ABS ABS_MT_TRACKING_ID 000010a3
+[ 14.450000] EV_SYN SYN_REPORT 00000000
+[ 14.455000] EV_ABS ABS_MT_TRACKING_ID ffffffff
+[ 14.455000] EV_SYN SYN_REPORT 00000000
+"""
+            sample.write_text(json.dumps(pair))
+            seen = dict(event_id="T0002", frame=14, observed_xy=[55,38],
+                        bounds=[4,20,156,56], control="search")
+            call = invoke("app-record", dict(self.request, touch=str(sample), observations=[seen]))
+            self.assertEqual("returned", call["status"], call)
+            multi, calibration_tap, repeated = call["result"]["gestures"][-3:]
+            self.assertEqual(["T0010","T0011"], multi["event_ids"])
+            self.assertEqual([14101,14081], [c["end_ms"] for c in multi["contacts"]])
+            point = repeated["contacts"][0]["points"][0]
+            self.assertEqual(("tap", 1300, 1900), (repeated["kind"], point["raw_x"], point["raw_y"]))
+
+    def test_later_known_position_cannot_substitute_for_an_unknown_marker_onset(self):
+        path = Path(self.request["touch"])
+        with tempfile.TemporaryDirectory(dir=".") as temp:
+            sample = Path(temp) / path.name
+            pair = json.loads(path.read_text("utf-8"))
+            pair["raw_getevent"] = "\n".join(line for line in pair["raw_getevent"].splitlines()
+                                            if not ("10.200000" in line and "POSITION_X" in line))
+            sample.write_text(json.dumps(pair))
+            result = invoke("app-record", dict(self.request, touch=str(sample)))["result"]
+            self.assertFalse(result["verified"])
+            contact = result["contacts"][0]
+            self.assertEqual(10200, contact["partial_points"][0]["device_ms"])
+            self.assertEqual(10250, contact["points"][0]["device_ms"])
