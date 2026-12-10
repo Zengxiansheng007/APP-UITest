@@ -1,4 +1,4 @@
 interface:
-  display_name: "Android P0 离线报告"
+  display_name: "app-report"
   short_description: "重建指定尝试的中文报告并打开各步骤所用现场原件"
   default_prompt: "使用 $app-report 根据已有回放重建中文离线报告。"

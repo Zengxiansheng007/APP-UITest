@@ -1,4 +1,4 @@
 interface:
-  display_name: "Android P0 断言复核"
+  display_name: "app-verify"
   short_description: "读取已有步骤的原始控件树并独立核对业务预期"
   default_prompt: "使用 $app-verify 离线复核选定用例版本、尝试及步骤的断言。"

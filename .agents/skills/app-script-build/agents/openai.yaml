@@ -1,4 +1,4 @@
 interface:
-  display_name: "Android P0 脚本固化"
+  display_name: "app-script-build"
   short_description: "使用已发布版本和本次原件完成Android P0 脚本固化"
   default_prompt: "使用 $app-script-build 为当前 Android 试点完成Android P0 脚本固化。"

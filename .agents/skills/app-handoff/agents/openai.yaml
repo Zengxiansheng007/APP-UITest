@@ -1,4 +1,4 @@
 interface:
-  display_name: "Android P0 候选对照与交接"
+  display_name: "app-handoff"
   short_description: "对照两份录制并按双评审结果发布同版中文用例和机器资产"
   default_prompt: "使用 $app-handoff 对照这个试点的两份候选，交接选定的评审版本。"

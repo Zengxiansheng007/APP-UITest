@@ -1,4 +1,4 @@
 interface:
-  display_name: "Appium 真机探索"
+  display_name: "app-explore"
   short_description: "使用指定 Appium MCP 会话逐步定位、操作和独立取值"
   default_prompt: "使用 $app-explore 处理当前 Android 试点请求。"

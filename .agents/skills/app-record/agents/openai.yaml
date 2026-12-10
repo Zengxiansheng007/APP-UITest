@@ -1,4 +1,4 @@
 interface:
-  display_name: "Android 操作录制"
+  display_name: "app-record"
   short_description: "电脑操控或手机手录，取回同次原件与可信时间范围"
   default_prompt: "使用 $app-record 处理当前 Android 试点请求。"

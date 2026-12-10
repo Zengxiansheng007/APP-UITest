@@ -1,4 +1,4 @@
 interface:
-  display_name: "APP-UI-TEST"
+  display_name: "app-ui-test"
   short_description: "按任务调用已发布的设备、用例、执行及离线复核入口"
   default_prompt: "使用 $app-ui-test 处理当前 Android 试点请求。"
