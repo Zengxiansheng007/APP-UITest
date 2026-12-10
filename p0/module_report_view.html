@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="generator" content="app-report/module-v1"><title>@@TITLE@@</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7f8;color:#20343c;font:16px/1.6 system-ui,sans-serif}header,main{max-width:76rem;margin:auto;padding:1rem 2rem}header{border-bottom:2px solid #326363}
+h1,h2,h3,p,dl{margin:.45rem 0}dt{color:#415d62}dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+dl{display:grid;grid-template-columns:minmax(6em,auto) 1fr;gap:.3rem 1rem}nav{display:flex;flex-wrap:wrap;gap:.7rem;padding:.7rem 0}label{display:grid;font-weight:600}select,button{font:inherit;max-width:100%}select{border:1px solid #789191;border-radius:.3rem;padding:.4rem}
+article{background:white;padding:1rem 1.25rem;border:1px solid #d2dddd;border-radius:.5rem}.gallery{display:flex;flex-wrap:wrap;gap:1rem}figure{margin:.5rem 0}figure img{max-height:22rem;max-width:100%;display:block}.zoom{background:transparent;padding:0;border:0;cursor:zoom-in}
+a{color:#135b73}details{margin-top:.6rem}dialog{max-width:97vw;max-height:96vh;overflow:auto}dialog img{display:block;max-width:90vw;max-height:82vh}dialog::backdrop{background:#142529bb}small{color:#52666a}[hidden]{display:none!important}@media(max-width:600px){header,main{padding:.8rem}dl{grid-template-columns:1fr}}
+.case>h2{line-height:1.4;margin:1rem 0}.conclusion{background:#133e39;color:white;border-radius:12px;padding:clamp(1.2rem,3vw,2.4rem);display:flex;align-items:center;justify-content:space-between;gap:2rem}.conclusion>div{max-width:46rem}.conclusion h3{font-size:clamp(1.7rem,3vw,2.4rem);line-height:1.25}.conclusion p{font-size:1.08rem}.conclusion .eyebrow,.conclusion figcaption{color:#c0ded6;font-size:.9rem}.conclusion a{color:white;display:inline-block;margin-top:.65rem}.conclusion figure{text-align:center;min-width:11rem}.preview img,.gallery img,dialog img{width:auto;height:auto;object-fit:contain}.conclusion .preview img{max-width:100%;max-height:20rem;vertical-align:middle;border-radius:5px}.matrix{margin:1.1rem 0;padding:1rem;background:white;border:1px solid #d0dcd7;border-radius:10px}.matrix h3{font-size:1.4rem}.matrix p{color:#48625e}.table-scroll{overflow:auto}.matrix table{width:100%;border-collapse:collapse;font-size:.91rem}.matrix th,.matrix td{text-align:left;border-bottom:1px solid #d8e1dc;padding:.65rem;vertical-align:top;white-space:pre-line;overflow-wrap:anywhere}.matrix thead{background:#ebf2ef}.matrix td:nth-child(2),.matrix td:nth-child(3){width:23%}.matrix td:nth-child(4){width:18%}.matrix .preview img{display:block;max-width:5.5rem;max-height:10rem}.inspect{border:1px solid #b5cec4;background:#f8fbfa;border-radius:5px;color:#15564b;padding:.35rem;cursor:pointer}.detail-nav{margin-top:1rem}.detail-nav label{min-width:0}select{min-width:0}.zoom:focus-visible,.inspect:focus-visible{outline:3px solid #dc9b38}.case>details,header details{color:#415b54}.step{scroll-margin-top:1rem}
+@media(max-width:760px){.conclusion{flex-direction:column;align-items:stretch;gap:.75rem}.matrix table{min-width:54rem}nav label{max-width:100%}.matrix{padding:.7rem}.conclusion .preview img{max-height:16rem}.conclusion figure{min-width:0}}
+.directory{padding:1rem 1.25rem;background:white;border:1px solid #cddbd4;border-radius:.65rem}.filters,.case-heading{display:flex;align-items:center;flex-wrap:wrap;gap:.8rem}.filters input,.filters select,.filters button{font:inherit;border:1px solid #a1b7ab;background:white;border-radius:.35rem;padding:.35rem .6rem}.filters label{font-size:.9rem}.filters{align-items:end}.filters input{max-width:100%}.filters button{cursor:pointer}.directory nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:.35rem .85rem}.directory nav a{display:flex;align-items:baseline;gap:.65rem;padding:.4rem .25rem;text-decoration:none;border-bottom:1px solid #e0e9e4}.directory nav a:hover span{text-decoration:underline}.directory nav b{white-space:nowrap}.directory nav span{font-size:.9rem}.case-heading{justify-content:space-between;margin-top:1.8rem}.case-heading a{font-size:.88rem}.case{scroll-margin-top:1rem}.readings{margin-bottom:1rem}summary{cursor:pointer}
+.matrix .preview,.conclusion .preview{display:inline-grid;place-items:center}.matrix .preview{min-height:10rem}.conclusion .preview{min-height:20rem}@media(max-width:760px){.conclusion .preview{min-height:16rem}}
+.matrix td.expected{white-space:pre-wrap}
+</style></head><body><header><h1>@@TITLE@@</h1><details><summary>任务信息与录像目录</summary>@@META@@</details></header>
+<main><section class="directory" id="directory" tabindex="-1"><h2>用例目录</h2>
+<div class="filters"><label>搜索用例<input id="query" type="search" placeholder="编号、名称或版本"></label>
+<label>执行结论<select id="verdict"><option value="">全部结论</option></select></label>
+<button type="button" id="reset">清除筛选</button><span id="count" role="status"></span></div>
+<nav aria-label="跳至用例">@@DIRECTORY@@</nav><p id="empty" hidden>没有匹配的用例。</p></section>
+@@CONTENT@@</main><dialog id="zoom"><button type="button" autofocus>关闭大图</button><img alt="所选步骤的大图"></dialog>
+<script>
+const cases = Array.from(document.querySelectorAll('.case'));
+const links = document.querySelectorAll('.directory nav a');
+const query = document.getElementById('query');
+const verdict = document.getElementById('verdict');
+for(const label of new Set(cases.map(c => c.dataset.verdict))) verdict.add(new Option(label,label));
+function filterCases(){
+  const tokens = query.value.trim().toLowerCase().split(/\s+/);
+  let shown = 0;
+  cases.forEach((c,i) => {
+    const text = (c.dataset.label + ' ' + c.dataset.version).toLowerCase();
+    const visible = tokens.every(token => text.includes(token)) && (!verdict.value || c.dataset.verdict === verdict.value);
+    c.hidden = links[i].hidden = !visible;
+    if(visible) shown++;
+  });
+  document.getElementById('count').textContent = '显示 ' + shown + ' / ' + cases.length + ' 个用例';
+  document.getElementById('empty').hidden = shown > 0;
+}
+query.addEventListener('input',filterCases);
+verdict.addEventListener('change',filterCases);
+document.getElementById('reset').addEventListener('click',() => {
+  query.value = verdict.value = '';
+  filterCases();
+  query.focus();
+});
+filterCases();
+function options(rows,select){
+  select.replaceChildren(...rows.map((row,index) => new Option(row.dataset.label,String(index))));
+  select.disabled = !rows.length;
+}
+function loadPreview(button){
+  const img = button.querySelector('img');
+  if(img.hasAttribute('src')) return;
+  const [s,a,i] = button.dataset.source.split(',').map(Number);
+  const step = button.closest('.case').querySelectorAll('.step')[s];
+  img.src = step.querySelectorAll('.attempt')[a].querySelectorAll('.gallery img')[i].getAttribute('src');
+}
+const previews = new IntersectionObserver(entries => {
+  for(const entry of entries){
+    if(entry.isIntersecting){
+      loadPreview(entry.target);
+      previews.unobserve(entry.target);
+    }
+  }
+},{rootMargin:'400px'});
+for(const c of cases){
+  const steps = Array.from(c.querySelectorAll('.step'));
+  const stepChoice = c.querySelector('.step-choice');
+  const attemptChoice = c.querySelector('.attempt-choice');
+  let attempts;
+  function showAttempt(){
+    attempts.forEach((row,i) => row.hidden = i !== attemptChoice.selectedIndex);
+  }
+  function showStep(){
+    steps.forEach((row,i) => row.hidden = i !== stepChoice.selectedIndex);
+    attempts = Array.from(steps[stepChoice.selectedIndex]?.querySelectorAll('.attempt') || []);
+    options(attempts,attemptChoice);
+    showAttempt();
+  }
+  options(steps,stepChoice);
+  showStep();
+  stepChoice.addEventListener('change',showStep);
+  attemptChoice.addEventListener('change',showAttempt);
+  c.querySelectorAll('.preview').forEach(button => previews.observe(button));
+  c.addEventListener('click',event => {
+    const detail = event.target.closest('button.inspect');
+    if(!detail) return;
+    stepChoice.value = detail.dataset.step;
+    showStep();
+    c.querySelector('.readings').open = true;
+    stepChoice.scrollIntoView({block:'center'});
+    stepChoice.focus({preventScroll:true});
+  });
+}
+const viewer = document.getElementById('zoom');
+document.addEventListener('click',event => {
+  const button = event.target.closest('button.zoom');
+  if(button?.classList.contains('preview')) loadPreview(button);
+  if(button){const img = button.querySelector('img'); viewer.querySelector('img').src = img.src; viewer.querySelector('img').alt = img.alt; viewer.showModal();}
+});
+viewer.querySelector('button').addEventListener('click',() => viewer.close());
+</script></body></html>

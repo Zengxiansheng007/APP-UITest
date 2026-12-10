@@ -95,7 +95,10 @@ def drive(request, fault=None):
         outgoing = state["next"]
         tool = outgoing["tool"].split("__")[-1]
         calls.append(tool)
-        if (tool == "appium_get_element_attribute" and fault == "missing") or (
+        if tool == "appium_screenshot":
+            name = "computer-detail.png" if tapped or input_text else "computer-list.png"
+            receipt = dict(structuredContent={"path": str(Path(__file__).resolve().with_name(name))})
+        elif (tool == "appium_get_element_attribute" and fault == "missing") or (
                 tool == "appium_gesture" and fault == "permission"):
             receipt = dict(isError=True, content=[dict(type="text", text="模拟权限不足")])
         else:

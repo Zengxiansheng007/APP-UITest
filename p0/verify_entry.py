@@ -30,7 +30,11 @@ def run(request: dict) -> dict:
                 or any(not isinstance(v, str) or not v for v in selector.values())
                 or not isinstance(attribute, str) or attribute not in READABLE or attribute in selector):
             raise ObservationGap("缺少独立的读值对象或有效属性")
-        node = locate(Path(source).read_bytes(), selector, index["package"])
+        scope = plan.get("read_scope")
+        if scope is not None and (not isinstance(scope, dict) or not scope or scope.keys() - IDENTITY
+                                  or any(not isinstance(v, str) or not v for v in scope.values())):
+            raise ObservationGap("读值区域缺少可复核的标识")
+        node = locate(Path(source).read_bytes(), selector, index["package"], scope)
         if node.get("password") == "true" or attribute not in node:
             raise ObservationGap("控件未提供可独立核验的属性")
         actual = node[attribute]
