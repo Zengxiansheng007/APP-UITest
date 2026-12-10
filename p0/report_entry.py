@@ -11,7 +11,7 @@ from . import evidence_entry, verify_entry
 
 STATUS = {"passed": "通过", "failed": "不符", "pending": "待核"}
 ARTIFACTS = {"before": "操作前控件树", "evidence": "操作后控件树", "screenshot": "现场截图",
-             "actual": "记录实际值", "result": "执行结果"}
+             "before_screenshot": "操作前现场截图", "actual": "记录实际值", "result": "执行结果"}
 
 
 def display(value):
@@ -73,6 +73,9 @@ def publish(target, body):
 
 
 def run(request: dict) -> dict:
+    if any(key in request for key in ("action", "task_id", "attempts", "product_dir", "module")):
+        from .module_report import run as module_report
+        return module_report(request)
     if request.keys() - {"root", "kind", "attempt", "review_id", "version", "output"}:
         raise ValueError("报告按完整尝试重建，请仅指定尝试身份和可选输出路径")
     index = evidence_entry.run(request)

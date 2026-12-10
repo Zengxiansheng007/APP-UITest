@@ -5,6 +5,8 @@ description: 从 Android 工作台或独立请求办理真机准备、录制转�
 
 # APP-UI-TEST
 
+执行按模块交付报告的 Android MCP 任务时，通过本入口指定 `entry=app-explore`。读取[任务创建、录屏、逐步取证与收尾](references/module-exploration.md)，选择已发布版本、已确认用例集或编写前目标。收尾返回的 `html` 是本次任务的模块报告。
+
 在包含 `p0/` 的 APP 安装目录运行 `python -m p0 --root <试点目录>` 打开工作台。`python -m p0 list` 查看本端发布的承办入口和版本。单项调用使用 `python -m p0 invoke <完整入口名> --request <UTF-8请求.json>`，读取返回的入口、实际加载位置及结果。各项请求字段见该入口的 SKILL.md。
 
 选择设备、APK 和起点用 app-prepare。明确要求开录或重开原件用 app-record。提供电脑录制或同次手机视频及触点要求中文用例时直接转 test-case-authoring。有 PRD 且要梳理测试范围时转 test-point-discovery。业务规则确认、全文确认均绑定同一版本。模拟答复保留模拟标识。

@@ -1,5 +1,6 @@
 """Drive an Appium MCP exploration one correlated call and receipt at a time."""
 import base64
+from datetime import datetime, timezone
 import json
 import hashlib
 from pathlib import Path
@@ -11,7 +12,7 @@ import time
 from uuid import uuid4
 import xml.etree.ElementTree as ET
 
-from . import device, prepare_entry, verify_entry
+from . import device, prepare_entry, step_originals, verify_entry
 from .explore import ObservationGap, locate, validate
 from .exploration import load_json, save_json
 from .explore_model import ask_provider
@@ -149,6 +150,8 @@ def begin(request, root, release):
                  plans=plans, steps=[], calls=[], model_enabled=False,
                  manifest_sha256=packet["publication"]["manifest_sha256"],
                  review=dict(id=packet["review_id"], version=packet["version"], state="final", case=case))
+    if request.get("task_id"):
+        trace["task_id"] = request["task_id"]
     if preparation:
         trace["start"] = prepare_entry.capture_start(preparation["observation"], folder)
     else:
@@ -265,6 +268,8 @@ def advance(folder, trace, value):
                                                evidence_kind="live", context=trace["start_context"]), page_source=raw)
             trace["start"] = prepare_entry.capture_start(checked["observation"], folder)
             trace["start"]["source"] = "start.xml"
+            trace["start"]["source_provider"] = "Appium MCP"
+            trace["start"]["screenshot_provider"] = "ADB"
             trace["start"]["source_sha256"] = hashlib.sha256(raw.encode("utf-8")).hexdigest()
             if checked["status"] != "ready":
                 raise ObservationGap("；".join(checked["differences"]))
@@ -277,12 +282,10 @@ def advance(folder, trace, value):
         result[field] = name
         result["artifact_sha256"] = {**result.get("artifact_sha256", {}),
                                      field: hashlib.sha256(original).hexdigest()}
-        selector = plan["target" if before else "read"]
-        obj = locate(raw, selector, trace["pilot"]["package"])
-        if not before and (plan["attribute"] not in obj or obj.get("password") == "true"):
-            raise ObservationGap("缺少可独立核验的属性")
-        result["object" if before else "read_object"] = obj
-        lookup(trace, "target" if before else "reader", selector)
+        if trace.get("task_id"):
+            issue(trace, "frame_" + field, "appium_screenshot", returnRawBase64=False)
+        else:
+            locate_step(trace, raw, before)
     elif phase in ("target", "reader"):
         if isinstance(value, dict):
             value = value.get("elements")
@@ -305,6 +308,7 @@ def advance(folder, trace, value):
                 issue(trace, "action", "appium_set_value", elementUUID=uid, text=plan["value"])
     elif phase == "action":
         result["action_state"] = "sent"
+        result["action_receipt"] = value
         trace["deadline"] = time.time() + plan["timeout_s"]
         source(trace, "after")
     elif phase == "value":
@@ -321,6 +325,49 @@ def advance(folder, trace, value):
         verify_receipt(folder, trace)
 
 
+def store_step_frame(folder, trace, field, receipt, *, confirmed=False):
+    step = active_step(trace)
+    result = step["result"]
+    if not confirmed:
+        step_originals.capture_original(folder, step, field, receipt)
+    image_key = step_originals.IMAGE_FIELDS[field]
+    if trace.get("task_id") and not result[image_key]:
+        # The same page is still active. Never reissue a business action for a missing frame.
+        gaps = result.setdefault("recapture_rounds", {})
+        tree_id = result["artifact_sha256"][field]
+        gap = gaps.get(image_key)
+        if not gap or gap["tree_sha256"] != tree_id:
+            gaps[image_key] = dict(tree_sha256=tree_id, observed_at=datetime.now(timezone.utc).isoformat(),
+                                   reason=result["image_gaps"][image_key])
+            source(trace, "recapture_" + field)
+            return
+    gap = result.get("recapture_rounds", {}).get(image_key, {})
+    if (not confirmed and result[image_key] and gap.get("capture_issued")
+            and gap["tree_sha256"] == result["artifact_sha256"][field]):
+        gap.update(candidate=result[image_key], sha256=result["artifact_sha256"].pop(image_key),
+                   captured_at=datetime.now(timezone.utc).isoformat())
+        result[image_key] = None
+        result.setdefault("image_gaps", {})[image_key] = "截图缺失 · 补图已取，尚待控件树核实"
+        source(trace, "confirm_recapture_" + field)
+        return
+    before = field == "before"
+    raw = (folder / result[field]).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != result["artifact_sha256"][field]:
+        raise ObservationGap("当次控件树在截图期间已变更")
+    locate_step(trace, raw, before)
+
+
+def locate_step(trace, raw, before):
+    step = active_step(trace)
+    result, plan = step["result"], step["plan"]
+    selector = plan["target" if before else "read"]
+    obj = locate(raw, selector, trace["pilot"]["package"])
+    if not before and (plan["attribute"] not in obj or obj.get("password") == "true"):
+        raise ObservationGap("缺少可独立核验的属性")
+    result["object" if before else "read_object"] = obj
+    lookup(trace, "target" if before else "reader", selector)
+
+
 def verify_receipt(folder, trace):
     step = active_step(trace)
     plan, result = step["plan"], step["result"]
@@ -334,6 +381,8 @@ def verify_receipt(folder, trace):
     trace["verification"] = verdict
     status = plan["on_timeout"] if verdict["status"] == "failed" else verdict["status"]
     result.update(status=status, reason=verdict["reason"])
+    if status != "passed" and result.get("evidence"):
+        result["moment"] = "timeout" if time.time() >= trace["deadline"] else "failure"
     trace.update(phase="verified", status=status, route=None if status == "passed" else "observe")
     if status == "passed" and len(trace["steps"]) < len(trace["plans"]):
         trace["status"] = "running"
@@ -341,11 +390,21 @@ def verify_receipt(folder, trace):
 
 
 def run(request: dict) -> dict:
+    if request.get("task_id") or request.get("action") == "start_task":
+        from . import exploration_task
+        return exploration_task.run(request)
+    return run_attempt(request)
+
+
+def run_attempt(request: dict) -> dict:
     root = Path(request["root"]).resolve(strict=True)
     release = read_active(root)
     packet = release["handoff"]
     if (request["review_id"], request["version"]) != (packet["review_id"], packet["version"]):
         raise ValueError("指定版本与发布清单不符，请回双评审与交接")
+    if request["action"] in ("recapture", "recapture_reply"):
+        from .gap_recapture import run as recapture
+        return recapture(request, root, packet, issue, payload)
     if request["action"] == "begin":
         return begin(request, root, release)
     attempt = request["attempt"]
@@ -410,6 +469,7 @@ def run(request: dict) -> dict:
                     raise ValueError("请恢复起点或继续当前工具调用")
                 step.setdefault("attempts", []).append(dict(plan=step["plan"], result=dict(result)))
                 result.update(actual=None, reason="")
+                result.pop("first_call", None)
                 trace.update(status="running", route=None, verification=None)
                 source(trace, "before" if result["action_state"] == "not-sent" else "after")
             elif action == "reply":
@@ -417,15 +477,80 @@ def run(request: dict) -> dict:
                 if not call or request["token"] != call["token"] or request["tool"] != call["tool"]:
                     raise ValueError("回执不属于当前待处理调用")
                 trace["next"] = None
-                trace["calls"].append(dict(step=step["index"], **call))
+                at = datetime.now(timezone.utc).isoformat()
+                number = len(trace["calls"]) + 1
+                if ("first_call" not in result or trace["phase"] == "before"
+                        or (trace["phase"] == "after" and result.get("actual") is not None)):
+                    result["first_call"] = number
+                result.update(observed_at=at, last_call=number)
+                entry = dict(step=step["index"], phase=trace["phase"], observed_at=at, **call)
+                trace["calls"].append(entry)
+                # Bind the independent value to its locator and original receipt.
+                if trace.get("task_id") and trace["phase"] not in ("identity", "identity_pull"):
+                    name = "receipt-" + str(len(trace["calls"])) + ".json"
+                    save_json(folder / name, request["receipt"])
+                    entry.update(receipt_file=name, source="Appium MCP",
+                                 receipt_sha256=hashlib.sha256((folder / name).read_bytes()).hexdigest())
                 try:
                     if trace["phase"] == "identity_pull":
                         remove_identity_file(folder, trace)  # The pull finished. Clean even when the receipt is an error.
-                    advance(folder, trace, payload(request["receipt"], call))
+                    if trace["phase"] == "fault_tree":
+                        from .task_capture import raw_tree
+                        observation = result["fault_observation"]
+                        raw = raw_tree(request["receipt"])
+                        name = f"fault-{len(trace['calls'])}.xml"
+                        (folder / name).write_bytes(raw)
+                        observation.update(tree=name, tree_sha256=hashlib.sha256(raw).hexdigest())
+                        issue(trace, "fault_frame", "appium_screenshot", returnRawBase64=False)
+                    elif trace["phase"] == "fault_frame":
+                        observation = result["fault_observation"]
+                        raw = step_originals.screenshot_bytes(request["receipt"])
+                        name = f"fault-{len(trace['calls'])}.png"
+                        (folder / name).write_bytes(raw)
+                        observation.update(screenshot=name, sha256=hashlib.sha256(raw).hexdigest(), observed_at=at)
+                        trace.update(status="pending", route="app-prepare" if result["action_state"] == "uncertain" else "observe")
+                    elif trace["phase"].startswith(("recapture_", "confirm_recapture_")):
+                        phase = trace["phase"]
+                        field = phase.split("recapture_", 1)[1]
+                        image_key = step_originals.IMAGE_FIELDS[field]
+                        gap = result["recapture_rounds"][image_key]
+                        current = payload(request["receipt"], call)
+                        if isinstance(current, dict):
+                            current = current.get("source")
+                        if not isinstance(current, str) or hashlib.sha256(current.encode()).hexdigest() != result["artifact_sha256"][field]:
+                            result[image_key] = None
+                            result["artifact_sha256"].pop(image_key, None)
+                            result.setdefault("image_gaps", {})[image_key] = "截图缺失 · 页面已变化"
+                            raise ObservationGap("截图缺失 · 页面已变化，需安全恢复同一状态")
+                        if phase.startswith("confirm_recapture_"):
+                            gap["confirmed_at"] = at
+                            result[image_key] = gap["candidate"]
+                            result["artifact_sha256"][image_key] = gap["sha256"]
+                            result["image_gaps"].pop(image_key, None)
+                            store_step_frame(folder, trace, field, None, confirmed=True)
+                        else:
+                            gap["capture_issued"] = True
+                            issue(trace, "frame_" + field, "appium_screenshot", returnRawBase64=False)
+                    elif trace["phase"] in ("frame_before", "frame_evidence"):
+                        store_step_frame(folder, trace, trace["phase"].removeprefix("frame_"), request["receipt"])
+                    else:
+                        advance(folder, trace, payload(request["receipt"], call))
                 except (ValueError, RuntimeError, OSError, ET.ParseError) as exc:
+                    if trace["phase"] in ("fault_tree", "fault_frame"):
+                        result["fault_observation"]["gap"] = str(exc)
+                        if trace["phase"] == "fault_tree":
+                            issue(trace, "fault_frame", "appium_screenshot", returnRawBase64=False)
+                        else:
+                            trace.update(status="pending", route="observe")
+                        return persist(folder, trace)
                     result.update(status="pending", reason=str(exc), actual=None)
                     if trace["phase"] in ("identity", "identity_pull", "start"):
                         trace.update(status="blocked", next=None, route="app-prepare")
+                    elif trace.get("task_id") and trace.get("session_device"):
+                        result["fault_observation"] = dict(moment="unknown" if result["action_state"] == "uncertain"
+                                                           else "failure", observed_at=at)
+                        source(trace, "fault_tree")
+                        trace["status"] = "running"
                     else:
                         trace.update(status="pending", route="app-prepare" if result["action_state"] == "uncertain" else "observe")
             else:

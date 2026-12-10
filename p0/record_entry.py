@@ -35,17 +35,21 @@ def decoder(request):
 FFMPEG_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 
 
-def video_info(video, request, include_times=False):
+def video_info(video, request, include_times=False, *, keep_prefix=False):
     # Decode all frames. Container duration alone can outlive the last decodable frame.
-    proc = subprocess.run([decoder(request), "-nostdin", "-xerror", "-i", str(video), "-map",
-                           "0:v:0", "-vf", "showinfo", "-an", "-f", "null", "-"],
+    proc = subprocess.run([decoder(request), "-nostdin", "-xerror", "-loglevel", "level+info", "-i", str(video), "-map",
+                           "0:v:0", "-vf", "showinfo=checksum=0", "-an", "-vsync", "0",
+                           "-enc_time_base", "-1", "-f", "null", "-"],  # Preserve variable-rate source timestamps at the null muxer.
                           capture_output=True, timeout=180, creationflags=FFMPEG_PROCESS_GROUP)
     output = proc.stderr.decode("utf-8", "replace")
-    frames = re.findall(r"\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:([-\d.e+]+).*?\bs:(\d+)x(\d+)", output)
-    if proc.returncode or not frames:
+    prefix = re.split(r"\[(?:error|fatal|panic)\]", output, maxsplit=1)[0]
+    decode_error = bool(proc.returncode or len(prefix) != len(output))
+    frames = re.findall(r"\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:([-\d.e+]+).*?\bs:(\d+)x(\d+)", prefix)
+    if (decode_error and not keep_prefix) or not frames:
         raise ValueError("MP4 画面不能完整解码")
     first, last = frames[0], frames[-1]
     return dict(**({"times": [round(float(f[0])*1000) for f in frames]} if include_times else {}),
+                **({"decode_error": "MP4 画面未完整解码，仅保留首次错误前的可播放范围"} if decode_error else {}),
                 first_pts_ms=round(float(first[0])*1000), last_pts_ms=round(float(last[0])*1000),
                 frame_count=len(frames), size=[int(first[1]), int(first[2])])
 

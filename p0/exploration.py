@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import os
+import tempfile
 from uuid import uuid4
 
 from .device import apk_digest, check_start, load_pilot, observe
@@ -12,9 +13,11 @@ from .review import ReviewStore
 
 
 def save_json(path, value):
-    temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    handle, name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    temporary = Path(name)
     try:
-        temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(value, stream, ensure_ascii=False, indent=2)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)

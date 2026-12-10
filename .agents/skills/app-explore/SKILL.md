@@ -18,6 +18,14 @@ description: Use when Codex must explore a released Android P0 case through Appi
 
 若建议有助于定位，动作发出前可用 `action=refine` 携带同一次尝试身份和精确 target，重新观察并采用修订定位。新 next 取代旧 token。确认修订仍指向已评审的同一业务对象。
 
+## 模块任务步骤取证
+
+模块任务在 `app-ui-test` 建立任务身份后开始。正式探索的 `begin` 带上 `task_id`，从起点开始按返回的只读观察和业务调用收集回执。提交前保存画面，动作失败或送达未知时读取当前树与截图。每次截图、属性读值、业务回执和发生时刻保存在原尝试。若用 ADB 补查，在对应原件填写来源。
+
+针对编写前目标或按步骤提交的任务材料，在操作前从同一会话调用 `appium_screen_recording` 的 start，保存开始回执。录到时间上限前 stop 取回原片，仍需继续时另起一段。通过 `action=recording` 分别登记这两次回执，可解码区间来自原片时间戳。中断时记录原因，缺少已落盘原片的时段列为缺项。调用 `capture_step` 将同一步的树、独立属性、截图与动作回执归档，返回的相对路径供任务证据索引读取。任务身份包含设备、会话、用例或目标、步骤与尝试，录像帧另填原片 offset_s。
+
+离开当前页前先检查截图。正式任务在原图缺失时查询当前控件树，状态仍一致才再取一张。任务材料的补采用 `recapture_step`，携原步及原设备会话、取图前后控件树和新图回执；恢复后使用新尝试及实际补图时刻。送达未知时仅查现状；恢复需要再次提交或无法核对原页时，填写 `unrecoverable_reason`。补采结果始终回指原缺口。
+
 ## Validation
 
 带设备画面的探索在 explorations/<attempt>/start.png 保存起点原件。若最后一次读值已收到而离线核验中断，保留 attempt，提交 action=recheck 继续核验这次回执。

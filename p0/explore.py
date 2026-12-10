@@ -62,11 +62,19 @@ def validate(plan):
         encode_input_text(plan.get("value"))
 
 
-def locate(raw, selector, package):
+def locate(raw, selector, package, scope=None):
     # Appium's UiAutomator2 source names nodes by Android class, adb dump uses "node".
-    nodes = [node.attrib for node in ET.fromstring(raw).iter()
-             if node.get("package") == package and node.get("visible-to-user") != "false" and node.get("displayed") != "false"
-             and all(node.get(k) == v for k, v in selector.items())]
+    def matches(node, fields):
+        return (node.get("package") == package and node.get("visible-to-user") != "false"
+                and node.get("displayed") != "false" and all(node.get(k) == v for k, v in fields.items()))
+
+    root = ET.fromstring(raw)
+    if scope is not None:
+        parents = [node for node in root.iter() if matches(node, scope)]
+        if len(parents) != 1:
+            raise ObservationGap(f"匹配到 {len(parents)} 个可见范围，需重新观察")
+        root = parents[0]
+    nodes = [node.attrib for node in root.iter() if (scope is None or node is not root) and matches(node, selector)]
     if len(nodes) != 1:
         raise ObservationGap(f"匹配到 {len(nodes)} 个可见业务控件，需重新观察")
     return nodes[0]
